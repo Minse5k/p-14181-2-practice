@@ -20,6 +20,7 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -375,9 +376,11 @@ public class ApiV1PostControllerTest {
                 .andExpect(handler().methodName("write"))
                 .andExpect(status().isBadRequest())
                 // 헤더가 아예 없으면 스프링이 MissingRequestHeaderException을 낸다.
-                // 아직 이 예외를 RsData(400-1)로 바꿔 주는 처리가 없어서 응답 본문은 비어 있다(25강에서 처리 예정).
+                // GlobalExceptionHandler가 이 예외를 잡아서 RsData(400-1) JSON으로 바꿔 준다(25강).
                 .andExpect(result -> assertThat(result.getResolvedException())
-                        .isInstanceOf(MissingRequestHeaderException.class));
+                        .isInstanceOf(MissingRequestHeaderException.class))
+                .andExpect(jsonPath("$.resultCode").value("400-1"))
+                .andExpect(jsonPath("$.msg").value(startsWith("Authorization-NotBlank-")));
 
         assertThat(postService.count()).isEqualTo(postCountBefore);
     }
