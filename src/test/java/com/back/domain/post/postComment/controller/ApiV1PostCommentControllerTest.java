@@ -255,7 +255,7 @@ public class ApiV1PostCommentControllerTest {
     @DisplayName("댓글 작성, 인증된 회원이 작성자가 된다")
     void t101() throws Exception {
         // 1번 글은 user1의 글이지만, 댓글은 user2가 쓴다.
-        // 29강 전에는 작성자가 user1로 고정이었으므로, user2로 들어가는지 확인한다.
+        // 025 전에는 작성자가 user1로 고정이었으므로, user2로 들어가는지 확인한다.
         int postId = 1;
         Member actor = memberService.findByUsername("user2").get();
 

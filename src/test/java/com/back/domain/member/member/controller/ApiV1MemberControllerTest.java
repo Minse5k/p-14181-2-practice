@@ -342,7 +342,7 @@ public class ApiV1MemberControllerTest {
     @Test
     @DisplayName("샘플 회원은 개발·테스트 환경에서 username이 곧 apiKey다")
     void t107() throws Exception {
-        // 53~54강: 운영 환경이 아니면 샘플 회원의 apiKey를 username과 같게 만든다
+        // 040부터: 운영 환경이 아니면 샘플 회원의 apiKey를 username과 같게 만든다
         ResultActions resultActions = mvc
                 .perform(
                         get("/api/v1/members/me")

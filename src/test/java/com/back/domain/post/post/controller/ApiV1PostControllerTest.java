@@ -456,7 +456,7 @@ public class ApiV1PostControllerTest {
                 .andExpect(handler().handlerType(ApiV1PostController.class))
                 .andExpect(handler().methodName("write"))
                 .andExpect(status().isUnauthorized())
-                // 33강부터 인증은 Rq.getActor()가 맡는다. 없는 apiKey는 401-3
+                // 027부터 인증은 Rq.getActor()가 맡는다. 없는 apiKey는 401-3
                 .andExpect(jsonPath("$.resultCode").value("401-3"))
                 .andExpect(jsonPath("$.msg").value("API 키가 유효하지 않습니다."));
 
