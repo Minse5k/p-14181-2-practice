@@ -323,4 +323,57 @@ public class ApiV1MemberControllerTest {
                 .andExpect(jsonPath("$.resultCode").value("401-1"))
                 .andExpect(jsonPath("$.msg").value("로그인 후 이용해주세요."));
     }
+
+    @Test
+    @DisplayName("샘플 회원은 개발·테스트 환경에서 username이 곧 apiKey다")
+    void t107() throws Exception {
+        // 53~54강: 운영 환경이 아니면 샘플 회원의 apiKey를 username과 같게 만든다
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer user1")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("유저1"));
+
+        assertThat(memberService.findByUsername("system").get().getApiKey()).isEqualTo("system");
+    }
+
+    @Test
+    @DisplayName("로그인 → 내 정보 → 로그아웃 → 내 정보, 쿠키만으로 흐름 확인")
+    void t108() throws Exception {
+        // 1. 로그인하면 apiKey 쿠키를 받는다
+        Cookie loginCookie = mvc
+                .perform(
+                        post("/api/v1/members/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "username": "user2",
+                                            "password": "1234"
+                                        }
+                                        """)
+                )
+                .andReturn().getResponse().getCookie("apiKey");
+
+        // 2. 그 쿠키로 내 정보를 볼 수 있다
+        mvc.perform(get("/api/v1/members/me").cookie(loginCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("유저2"));
+
+        // 3. 로그아웃하면 서버가 같은 이름의 빈 쿠키(maxAge=0)를 내려 준다
+        Cookie logoutCookie = mvc
+                .perform(delete("/api/v1/members/logout").cookie(loginCookie))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getCookie("apiKey");
+
+        // 4. 브라우저는 쿠키를 빈 값으로 바꾸므로, 이제 내 정보를 볼 수 없다
+        mvc.perform(get("/api/v1/members/me").cookie(logoutCookie))
+                .andDo(print())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"));
+    }
 }
