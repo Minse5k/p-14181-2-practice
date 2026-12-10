@@ -96,7 +96,7 @@ public class ApiV1MemberControllerTest {
 
     @Test
     @DisplayName("회원가입, with duplicated username")
-    void t3() throws Exception {
+    void t101() throws Exception {
         long memberCountBefore = memberService.count();
 
         ResultActions resultActions = mvc
@@ -128,7 +128,7 @@ public class ApiV1MemberControllerTest {
 
     @Test
     @DisplayName("로그인, with wrong username")
-    void t4() throws Exception {
+    void t102() throws Exception {
         ResultActions resultActions = mvc
                 .perform(
                         post("/api/v1/members/login")
@@ -154,7 +154,7 @@ public class ApiV1MemberControllerTest {
 
     @Test
     @DisplayName("로그인, with wrong password")
-    void t5() throws Exception {
+    void t103() throws Exception {
         ResultActions resultActions = mvc
                 .perform(
                         post("/api/v1/members/login")

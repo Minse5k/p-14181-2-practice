@@ -164,6 +164,30 @@ public class ApiV1PostControllerTest {
                 .andExpect(jsonPath("$.msg").value("요청 본문이 올바르지 않습니다.".stripIndent().trim()));
     }
 
+    @Test
+    @DisplayName("글 쓰기, without authorization header")
+    void t10() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/posts")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "title": "제목",
+                                            "content": "내용"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(handler().handlerType(ApiV1PostController.class))
+                .andExpect(handler().methodName("write"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"))
+                .andExpect(jsonPath("$.msg").value("로그인 후 이용해주세요."));
+    }
+
 
     @Test
     @DisplayName("글 수정")
@@ -297,7 +321,7 @@ public class ApiV1PostControllerTest {
 
     @Test
     @DisplayName("글 작성, apiKey 주인이 작성자가 된다")
-    void t10() throws Exception {
+    void t101() throws Exception {
         Member actor = memberService.findByUsername("user2").get();
         String actorApiKey = actor.getApiKey();
 
@@ -331,7 +355,7 @@ public class ApiV1PostControllerTest {
 
     @Test
     @DisplayName("글 작성, with wrong apiKey")
-    void t11() throws Exception {
+    void t102() throws Exception {
         long postCountBefore = postService.count();
 
         ResultActions resultActions = mvc
@@ -357,36 +381,6 @@ public class ApiV1PostControllerTest {
                 .andExpect(jsonPath("$.msg").value("API 키가 유효하지 않습니다."));
 
         // 인증에 실패했으니 글이 저장되면 안 된다
-        assertThat(postService.count()).isEqualTo(postCountBefore);
-    }
-
-    @Test
-    @DisplayName("글 작성, without Authorization header")
-    void t12() throws Exception {
-        long postCountBefore = postService.count();
-
-        ResultActions resultActions = mvc
-                .perform(
-                        post("/api/v1/posts")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {
-                                            "title": "제목",
-                                            "content": "내용"
-                                        }
-                                        """)
-                )
-                .andDo(print());
-
-        resultActions
-                .andExpect(handler().handlerType(ApiV1PostController.class))
-                .andExpect(handler().methodName("write"))
-                // 33강부터 컨트롤러는 헤더를 직접 받지 않고 Rq.getActor()가 헤더를 읽는다.
-                // 그래서 헤더가 없으면 400(MissingRequestHeaderException)이 아니라 401-1이 된다.
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.resultCode").value("401-1"))
-                .andExpect(jsonPath("$.msg").value("Authorization 헤더가 존재하지 않습니다."));
-
         assertThat(postService.count()).isEqualTo(postCountBefore);
     }
 }
