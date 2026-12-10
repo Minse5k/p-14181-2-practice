@@ -15,12 +15,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.MissingRequestHeaderException;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -354,8 +352,9 @@ public class ApiV1PostControllerTest {
                 .andExpect(handler().handlerType(ApiV1PostController.class))
                 .andExpect(handler().methodName("write"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.resultCode").value("401-1"))
-                .andExpect(jsonPath("$.msg").value("존재하지 않는 apiKey 입니다."));
+                // 33강부터 인증은 Rq.getActor()가 맡는다. 없는 apiKey는 401-3
+                .andExpect(jsonPath("$.resultCode").value("401-3"))
+                .andExpect(jsonPath("$.msg").value("API 키가 유효하지 않습니다."));
 
         // 인증에 실패했으니 글이 저장되면 안 된다
         assertThat(postService.count()).isEqualTo(postCountBefore);
@@ -382,13 +381,11 @@ public class ApiV1PostControllerTest {
         resultActions
                 .andExpect(handler().handlerType(ApiV1PostController.class))
                 .andExpect(handler().methodName("write"))
-                .andExpect(status().isBadRequest())
-                // 헤더가 아예 없으면 스프링이 MissingRequestHeaderException을 낸다.
-                // GlobalExceptionHandler가 이 예외를 잡아서 RsData(400-1) JSON으로 바꿔 준다(25강).
-                .andExpect(result -> assertThat(result.getResolvedException())
-                        .isInstanceOf(MissingRequestHeaderException.class))
-                .andExpect(jsonPath("$.resultCode").value("400-1"))
-                .andExpect(jsonPath("$.msg").value(startsWith("Authorization-NotBlank-")));
+                // 33강부터 컨트롤러는 헤더를 직접 받지 않고 Rq.getActor()가 헤더를 읽는다.
+                // 그래서 헤더가 없으면 400(MissingRequestHeaderException)이 아니라 401-1이 된다.
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"))
+                .andExpect(jsonPath("$.msg").value("Authorization 헤더가 존재하지 않습니다."));
 
         assertThat(postService.count()).isEqualTo(postCountBefore);
     }
