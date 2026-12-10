@@ -2,6 +2,7 @@ package com.back.domain.member.member.controller;
 
 import com.back.domain.member.member.entity.Member;
 import com.back.domain.member.member.service.MemberService;
+import com.back.standard.util.Ut;
 import jakarta.servlet.http.Cookie;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
@@ -14,6 +15,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -387,5 +390,69 @@ public class ApiV1MemberControllerTest {
                 .andDo(print())
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.resultCode").value("401-1"));
+    }
+
+    @Test
+    @DisplayName("내 정보, 유효한 accessToken이 있으면 apiKey보다 우선")
+    void t109() throws Exception {
+        Member user1 = memberService.findByUsername("user1").get();
+        String user1AccessToken = memberService.genAccessToken(user1);
+
+        // 헤더 형식: Bearer {apiKey} {accessToken}
+        // apiKey 자리에 엉뚱한 값을 넣어도, accessToken이 유효하면 그 토큰의 주인으로 인증된다
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer wrong-api-key " + user1AccessToken)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("유저1"));
+    }
+
+    @Test
+    @DisplayName("내 정보, accessToken이 위조되었으면 apiKey로 인증")
+    void t110() throws Exception {
+        // 다른 비밀키로 서명한 user1 토큰 = 우리 서버 입장에서는 위조된 토큰
+        String forgedAccessToken = Ut.jwt.toString(
+                "zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba9876543210",
+                60,
+                Map.of("id", 3, "username", "user1")
+        );
+
+        // 토큰은 무시되고 apiKey(user3)로 인증된다
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer user3 " + forgedAccessToken)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("유저3"));
+    }
+
+    @Test
+    @DisplayName("내 정보, accessToken이 위조되었고 apiKey도 틀리면 401-3")
+    void t111() throws Exception {
+        String forgedAccessToken = Ut.jwt.toString(
+                "zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba9876543210",
+                60,
+                Map.of("id", 3, "username", "user1")
+        );
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer wrong-api-key " + forgedAccessToken)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-3"));
     }
 }

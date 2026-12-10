@@ -127,4 +127,45 @@ public class AuthTokenServiceTest {
                         )
                 );
     }
+
+    // ===== 아래는 직접 추가한 테스트: 정상 토큰뿐 아니라 "거절해야 하는 토큰"도 확인한다 =====
+
+    @Test
+    @DisplayName("다른 비밀키로 만든 JWT는 유효하지 않다")
+    void t101() {
+        String otherSecret = "zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba9876543210";
+        String jwt = Ut.jwt.toString(otherSecret, expireSeconds, Map.of("id", 3, "username", "user1"));
+
+        // 우리 서버의 비밀키로는 서명을 확인할 수 없다
+        assertThat(Ut.jwt.isValid(secret, jwt)).isFalse();
+        assertThat(Ut.jwt.payload(secret, jwt)).isNull();
+        assertThat(authTokenService.payload(jwt)).isNull();
+    }
+
+    @Test
+    @DisplayName("내용(payload)을 바꿔치기한 JWT는 유효하지 않다")
+    void t102() {
+        Member user1 = memberService.findByUsername("user1").get();
+        String accessToken = authTokenService.genAccessToken(user1);
+
+        // 가운데 부분(payload)을 user2의 것으로 바꾸고, 서명은 user1 토큰의 것을 그대로 둔다
+        String[] bits = accessToken.split("\\.");
+        String forgedPayload = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"id\":4,\"username\":\"user2\"}".getBytes(StandardCharsets.UTF_8));
+        String forged = bits[0] + "." + forgedPayload + "." + bits[2];
+
+        assertThat(Ut.jwt.isValid(secret, accessToken)).isTrue();
+        assertThat(Ut.jwt.isValid(secret, forged)).isFalse();
+        assertThat(authTokenService.payload(forged)).isNull();
+    }
+
+    @Test
+    @DisplayName("만료된 JWT는 유효하지 않다")
+    void t103() {
+        // 만료시간을 -1초로 주면 만들자마자 이미 만료된 토큰이 된다
+        String expired = Ut.jwt.toString(secret, -1, Map.of("id", 3, "username", "user1"));
+
+        assertThat(Ut.jwt.isValid(secret, expired)).isFalse();
+        assertThat(authTokenService.payload(expired)).isNull();
+    }
 }
