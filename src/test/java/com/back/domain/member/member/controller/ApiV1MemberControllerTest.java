@@ -262,4 +262,42 @@ public class ApiV1MemberControllerTest {
                 // 누구인지 모르니 회원 정보를 주면 안 된다
                 .andExpect(jsonPath("$.data").doesNotExist());
     }
+
+    @Test
+    @DisplayName("내 정보, Authorization 헤더와 apiKey 쿠키가 모두 있으면 헤더가 우선")
+    void t105() throws Exception {
+        Member headerOwner = memberService.findByUsername("user1").get();
+        Member cookieOwner = memberService.findByUsername("user2").get();
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer " + headerOwner.getApiKey())
+                                .cookie(new Cookie("apiKey", cookieOwner.getApiKey()))
+                )
+                .andDo(print());
+
+        // Rq.getActor()는 헤더를 먼저 보고, 헤더가 없을 때만 쿠키를 본다
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(headerOwner.getId()))
+                .andExpect(jsonPath("$.data.name").value("유저1"));
+    }
+
+    @Test
+    @DisplayName("내 정보, with empty apiKey cookie")
+    void t106() throws Exception {
+        // 로그아웃 등으로 값이 빈 apiKey 쿠키만 남아 있으면 인증 정보가 없는 것과 같다
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .cookie(new Cookie("apiKey", ""))
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"))
+                .andExpect(jsonPath("$.msg").value("로그인 후 이용해주세요."));
+    }
 }

@@ -4,6 +4,7 @@ import com.back.domain.member.member.entity.Member;
 import com.back.domain.member.member.service.MemberService;
 import com.back.domain.post.post.entity.Post;
 import com.back.domain.post.post.service.PostService;
+import jakarta.servlet.http.Cookie;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -492,5 +493,37 @@ public class ApiV1PostControllerTest {
                 .andExpect(jsonPath("$.msg").value("Authorization 헤더가 Bearer 형식이 아닙니다."));
 
         assertThat(postService.count()).isEqualTo(postCountBefore);
+    }
+
+    @Test
+    @DisplayName("글 작성, with apiKey cookie (Authorization 헤더 없이)")
+    void t104() throws Exception {
+        Member actor = memberService.findByUsername("user2").get();
+
+        // 브라우저는 로그인할 때 받은 apiKey 쿠키를 요청마다 자동으로 보낸다
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/posts")
+                                .cookie(new Cookie("apiKey", actor.getApiKey()))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "title": "쿠키로 쓴 글",
+                                            "content": "쿠키로 쓴 내용"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        Post post = postService.findLatest().get();
+
+        resultActions
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.resultCode").value("201-1"))
+                .andExpect(jsonPath("$.data.authorId").value(actor.getId()))
+                .andExpect(jsonPath("$.data.authorName").value("유저2"));
+
+        assertThat(post.getAuthor()).isEqualTo(actor);
+        assertThat(post.getTitle()).isEqualTo("쿠키로 쓴 글");
     }
 }
