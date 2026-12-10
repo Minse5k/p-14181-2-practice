@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -248,5 +249,61 @@ public class ApiV1PostCommentControllerTest {
                 .andExpect(jsonPath("$.data.authorName").value(postComment.getAuthor().getName()))
                 .andExpect(jsonPath("$.data.postId").value(postComment.getPost().getId()))
                 .andExpect(jsonPath("$.data.content").value("내용"));
+    }
+
+    @Test
+    @DisplayName("댓글 작성, 인증된 회원이 작성자가 된다")
+    void t101() throws Exception {
+        // 1번 글은 user1의 글이지만, 댓글은 user2가 쓴다.
+        // 29강 전에는 작성자가 user1로 고정이었으므로, user2로 들어가는지 확인한다.
+        int postId = 1;
+        Member actor = memberService.findByUsername("user2").get();
+
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/posts/%d/comments".formatted(postId))
+                                .header("Authorization", "Bearer " + actor.getApiKey())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "content": "user2의 댓글"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.authorId").value(actor.getId()))
+                .andExpect(jsonPath("$.data.authorName").value("유저2"));
+    }
+
+    @Test
+    @DisplayName("댓글 작성, without authorization header")
+    void t102() throws Exception {
+        int postId = 1;
+        int commentCountBefore = postService.findById(postId).get().getComments().size();
+
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/posts/%d/comments".formatted(postId))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "content": "내용"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(handler().handlerType(ApiV1PostCommentController.class))
+                .andExpect(handler().methodName("write"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"))
+                .andExpect(jsonPath("$.msg").value("로그인 후 이용해주세요."));
+
+        // 인증에 실패했으니 댓글이 늘어나면 안 된다
+        assertThat(postService.findById(postId).get().getComments()).hasSize(commentCountBefore);
     }
 }

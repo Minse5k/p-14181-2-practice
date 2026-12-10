@@ -206,4 +206,23 @@ public class ApiV1MemberControllerTest {
                 .andExpect(jsonPath("$.data.modifyDate").value(Matchers.startsWith(member.getModifyDate().toString().substring(0, 20))))
                 .andExpect(jsonPath("$.data.name").value(member.getName()));
     }
+
+    @Test
+    @DisplayName("내 정보, without authorization header")
+    void t104() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(handler().handlerType(ApiV1MemberController.class))
+                .andExpect(handler().methodName("me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"))
+                .andExpect(jsonPath("$.msg").value("로그인 후 이용해주세요."))
+                // 누구인지 모르니 회원 정보를 주면 안 된다
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
 }

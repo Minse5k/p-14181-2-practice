@@ -462,4 +462,35 @@ public class ApiV1PostControllerTest {
         // 인증에 실패했으니 글이 저장되면 안 된다
         assertThat(postService.count()).isEqualTo(postCountBefore);
     }
+
+    @Test
+    @DisplayName("글 작성, with non-Bearer authorization header")
+    void t103() throws Exception {
+        long postCountBefore = postService.count();
+        Member actor = memberService.findByUsername("user1").get();
+
+        // 올바른 apiKey라도 "Bearer " 로 시작하지 않으면 거절한다
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/posts")
+                                .header("Authorization", "Token " + actor.getApiKey())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "title": "제목",
+                                            "content": "내용"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(handler().handlerType(ApiV1PostController.class))
+                .andExpect(handler().methodName("write"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-2"))
+                .andExpect(jsonPath("$.msg").value("Authorization 헤더가 Bearer 형식이 아닙니다."));
+
+        assertThat(postService.count()).isEqualTo(postCountBefore);
+    }
 }
