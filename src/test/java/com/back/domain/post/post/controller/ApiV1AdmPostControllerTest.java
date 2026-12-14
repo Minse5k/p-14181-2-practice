@@ -50,4 +50,36 @@ public class ApiV1AdmPostControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.all").value(postService.count()));
     }
+
+    @Test
+    @DisplayName("count, without permission, 일반 회원은 403-1")
+    void t101() throws Exception {
+        Member actor = memberService.findByUsername("user1").get();
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/adm/posts/count")
+                                .header("Authorization", "Bearer " + actor.getApiKey())
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.resultCode").value("403-1"))
+                .andExpect(jsonPath("$.msg").value("권한이 없습니다."));
+    }
+
+    @Test
+    @DisplayName("count, without login, 401-1")
+    void t102() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/adm/posts/count")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"));
+    }
 }

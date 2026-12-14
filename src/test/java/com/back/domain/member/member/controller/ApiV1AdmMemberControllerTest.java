@@ -133,4 +133,70 @@ public class ApiV1AdmMemberControllerTest {
                 .andExpect(jsonPath("$.resultCode").value("403-1"))
                 .andExpect(jsonPath("$.msg").value("권한이 없습니다."));
     }
+
+    @Test
+    @DisplayName("다건조회, without login, 401-1")
+    void t101() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/adm/members")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"));
+    }
+
+    @Test
+    @DisplayName("다건조회, system 회원도 관리자다")
+    void t102() throws Exception {
+        Member actor = memberService.findByUsername("system").get();
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/adm/members")
+                                .header("Authorization", "Bearer " + actor.getApiKey())
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(memberService.findAll().size()));
+    }
+
+    @Test
+    @DisplayName("단건조회, 관리자의 accessToken만 있어도(apiKey가 틀려도) 관리자로 인정")
+    void t103() throws Exception {
+        Member actor = memberService.findByUsername("admin").get();
+        String actorAccessToken = memberService.genAccessToken(actor);
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/adm/members/3")
+                                .header("Authorization", "Bearer wrong-api-key " + actorAccessToken)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("user1"));
+    }
+
+    @Test
+    @DisplayName("단건조회, 일반 회원은 자기 자신도 관리자 API로는 조회 불가")
+    void t104() throws Exception {
+        Member actor = memberService.findByUsername("user1").get();
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/adm/members/" + actor.getId())
+                                .header("Authorization", "Bearer " + actor.getApiKey())
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.resultCode").value("403-1"));
+    }
 }
