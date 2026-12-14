@@ -9,6 +9,7 @@ import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
@@ -17,7 +18,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.back.standard.util.Ut;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -35,6 +38,9 @@ public class ApiV1PostControllerTest {
     private PostService postService;
     @Autowired
     private MemberService memberService;
+
+    @Value("${custom.jwt.secretKey}")
+    private String jwtSecretKey;
 
 
     @Test
@@ -580,5 +586,38 @@ public class ApiV1PostControllerTest {
 
         assertThat(post.getAuthor()).isEqualTo(actor);
         assertThat(post.getTitle()).isEqualTo("쿠키로 쓴 글");
+    }
+
+    @Test
+    @DisplayName("글 쓰기, 유효한 accessToken이면 DB가 아니라 토큰 속 정보로 작성자를 만든다")
+    void t105() throws Exception {
+        // 서버 비밀키로 서명했지만, 이름만 DB와 다르게 넣은 user1 토큰
+        String accessToken = Ut.jwt.toString(
+                jwtSecretKey,
+                60,
+                Map.of("id", 3, "username", "user1", "name", "토큰속이름")
+        );
+
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/posts")
+                                .header("Authorization", "Bearer wrong-api-key " + accessToken)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "title": "토큰으로 쓴 글",
+                                            "content": "토큰으로 쓴 내용"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        // DB에서 읽었다면 "유저1"이 나와야 한다. "토큰속이름"이 나온다 = DB 조회 없이 토큰만 믿었다
+        resultActions
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.authorId").value(3))
+                .andExpect(jsonPath("$.data.authorName").value("토큰속이름"));
+
+        assertThat(memberService.findById(3).get().getName()).isEqualTo("유저1");
     }
 }

@@ -489,4 +489,72 @@ public class ApiV1MemberControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.resultCode").value("401-3"));
     }
+
+    @Test
+    @DisplayName("내 정보, with valid accessToken, 재발급하지 않는다")
+    void t112() throws Exception {
+        Member actor = memberService.findByUsername("user1").get();
+        String actorAccessToken = memberService.genAccessToken(actor);
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer " + actor.getApiKey() + " " + actorAccessToken)
+                )
+                .andDo(print());
+
+        // 토큰이 멀쩡하면 새 토큰을 만들 이유가 없다
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Authorization"))
+                .andExpect(cookie().doesNotExist("accessToken"));
+    }
+
+    @Test
+    @DisplayName("내 정보, 재발급받은 accessToken은 apiKey가 틀려도 통한다")
+    void t113() throws Exception {
+        Member actor = memberService.findByUsername("user1").get();
+
+        // 1) 망가진 토큰 + 맞는 apiKey -> 새 토큰이 응답 헤더로 온다
+        String reissuedAccessToken = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer " + actor.getApiKey() + " wrong-access-token")
+                )
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getHeader("Authorization");
+
+        assertThat(reissuedAccessToken).isNotBlank();
+
+        // 2) 그 새 토큰만 있으면(apiKey는 틀려도) 인증된다 = 진짜로 쓸 수 있는 토큰
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer wrong-api-key " + reissuedAccessToken)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("유저1"));
+    }
+
+    @Test
+    @DisplayName("내 정보, 토큰도 apiKey도 틀리면 401-3이고 토큰을 재발급하지 않는다")
+    void t114() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer wrong-api-key wrong-access-token")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-3"))
+                .andExpect(header().doesNotExist("Authorization"))
+                .andExpect(cookie().doesNotExist("accessToken"));
+    }
 }
