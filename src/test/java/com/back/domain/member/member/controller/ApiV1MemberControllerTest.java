@@ -614,4 +614,75 @@ public class ApiV1MemberControllerTest {
 
         memberService.checkPassword(member, "1234");
     }
+
+    @Test
+    @DisplayName("인증 필터, 로그인은 예전(틀린) apiKey 쿠키가 남아 있어도 성공한다")
+    void t118() throws Exception {
+        // 로그인 주소는 인증 필터가 검사하지 않고 그냥 통과시킨다
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/members/login")
+                                .cookie(new Cookie("apiKey", "old-wrong-api-key"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "username": "user1",
+                                            "password": "1234"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultCode").value("200-1"));
+    }
+
+    @Test
+    @DisplayName("인증 필터, 로그아웃은 Authorization 헤더 형식이 틀려도 성공한다")
+    void t119() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        delete("/api/v1/members/logout")
+                                .header("Authorization", "Token user1")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resultCode").value("200-1"));
+    }
+
+    @Test
+    @DisplayName("인증 필터, API가 아닌 주소는 Authorization 헤더 형식이 틀려도 검사하지 않는다")
+    void t120() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/")
+                                .header("Authorization", "Token user1")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("인증 필터, 필터에서 막힌 요청도 RsData 모양의 JSON으로 응답한다")
+    void t121() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer wrong-api-key")
+                )
+                .andDo(print());
+
+        // 컨트롤러까지 가지 못했다 = 필터가 응답을 만들었다
+        resultActions
+                .andExpect(result -> assertThat(result.getHandler()).isNull())
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.resultCode").value("401-3"))
+                .andExpect(jsonPath("$.msg").exists());
+    }
 }

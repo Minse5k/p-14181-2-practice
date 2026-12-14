@@ -616,4 +616,19 @@ public class ApiV1PostControllerTest {
 
         assertThat(memberService.findById(3).get().getName()).isEqualTo("유저1");
     }
+
+    @Test
+    @DisplayName("글 목록, 인증 정보가 전혀 없으면 인증 필터가 그냥 통과시킨다")
+    void t106() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/posts")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(handler().handlerType(ApiV1PostController.class))
+                .andExpect(handler().methodName("getItems"))
+                .andExpect(status().isOk());
+    }
 }
