@@ -2,6 +2,7 @@ package com.back.domain.member.member.controller;
 
 import com.back.domain.member.member.entity.Member;
 import com.back.domain.member.member.service.MemberService;
+import com.back.global.exception.ServiceException;
 import jakarta.servlet.http.Cookie;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -18,6 +20,7 @@ import com.back.standard.util.Ut;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.blankOrNullString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -33,6 +36,9 @@ public class ApiV1MemberControllerTest {
     private MemberService memberService;
     @Autowired
     private MockMvc mvc;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     @Test
     @DisplayName("회원가입")
@@ -553,5 +559,59 @@ public class ApiV1MemberControllerTest {
                 .andExpect(jsonPath("$.resultCode").value("401-3"))
                 .andExpect(header().doesNotExist("Authorization"))
                 .andExpect(cookie().doesNotExist("accessToken"));
+    }
+
+    @Test
+    @DisplayName("회원가입, 비밀번호는 평문이 아니라 BCrypt 해시로 저장된다")
+    void t115() throws Exception {
+        mvc
+                .perform(
+                        post("/api/v1/members")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "username": "hashuser",
+                                            "password": "my-secret-1",
+                                            "nickname": "해시유저"
+                                        }
+                                        """)
+                )
+                .andExpect(status().isCreated());
+
+        String storedPassword = memberService.findByUsername("hashuser").get().getPassword();
+
+        // DB가 유출돼도 원래 비밀번호가 그대로 드러나지 않는다
+        assertThat(storedPassword).isNotEqualTo("my-secret-1");
+        assertThat(storedPassword).startsWith("$2");
+        assertThat(passwordEncoder.matches("my-secret-1", storedPassword)).isTrue();
+        assertThat(passwordEncoder.matches("my-secret-2", storedPassword)).isFalse();
+    }
+
+    @Test
+    @DisplayName("같은 비밀번호라도 회원마다 저장값이 다르다(솔트)")
+    void t116() {
+        String user1Password = memberService.findByUsername("user1").get().getPassword();
+        String user2Password = memberService.findByUsername("user2").get().getPassword();
+
+        // 샘플 회원은 모두 "1234"지만 저장값은 서로 다르다
+        assertThat(user1Password).isNotEqualTo("1234");
+        assertThat(user1Password).isNotEqualTo(user2Password);
+        assertThat(passwordEncoder.matches("1234", user1Password)).isTrue();
+        assertThat(passwordEncoder.matches("1234", user2Password)).isTrue();
+    }
+
+    @Test
+    @DisplayName("비밀번호 확인, 저장된 해시값 자체를 비밀번호로 쓰면 실패한다")
+    void t117() {
+        Member member = memberService.findByUsername("user1").get();
+        String storedPassword = member.getPassword();
+
+        // DB에서 해시값을 훔쳐도 그 값으로는 로그인할 수 없다
+        // (API로 보내면 30자 제한에 먼저 걸려 400이 되므로, 비밀번호 확인 로직을 직접 검사한다)
+        assertThatThrownBy(() -> memberService.checkPassword(member, storedPassword))
+                .isInstanceOf(ServiceException.class)
+                .hasMessageContaining("비밀번호가 일치하지 않습니다.");
+
+        memberService.checkPassword(member, "1234");
     }
 }
