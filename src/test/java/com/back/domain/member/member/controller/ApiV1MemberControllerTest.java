@@ -306,7 +306,8 @@ public class ApiV1MemberControllerTest {
                 .andExpect(handler().handlerType(ApiV1MemberController.class))
                 .andExpect(handler().methodName("login"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.resultCode").value("401-2"))
+                // 비밀번호 비교를 MemberService.checkPassword로 옮기면서 결과 코드가 401-1로 바뀌었다
+                .andExpect(jsonPath("$.resultCode").value("401-1"))
                 .andExpect(jsonPath("$.msg").value("비밀번호가 일치하지 않습니다."))
                 // 로그인에 실패하면 apiKey를 절대 주면 안 된다
                 .andExpect(jsonPath("$.data").doesNotExist());
