@@ -9,7 +9,9 @@ Spring Boot로 만든 **글·댓글 REST API**에 **"누가 썼는지"를 붙이
 - 3단계: 글·댓글의 **수정·삭제 권한 체크(인가)**, 인증 코드를 `Rq` 한 곳으로 모으기, 내 정보 API
 - 4단계: **HttpOnly 쿠키**로 apiKey를 주고받기, 로그아웃
 - 5단계: **JWT 액세스 토큰**을 발급하고, DB 조회 없이 검증할 수 있는 토큰으로 인증
-- 커밋 하나가 학습 단계 하나입니다. 커밋마다 `001` ~ `053` 태그가 붙어 있어서, 원하는 단계로 코드를 되돌려 가며 공부할 수 있습니다.
+- 6단계: 토큰만으로 회원 객체 만들기(DB 조회 0번), 무효한 토큰 **자동 재발급**, **관리자 전용 API**
+- 7단계: **Spring Security** 도입, 비밀번호 **BCrypt 암호화**, 인증을 **필터**에서 처리
+- 커밋 하나가 학습 단계 하나입니다. 커밋마다 `001` ~ `070` 태그가 붙어 있어서, 원하는 단계로 코드를 되돌려 가며 공부할 수 있습니다.
 
 ---
 
@@ -26,11 +28,14 @@ Spring Boot로 만든 **글·댓글 REST API**에 **"누가 썼는지"를 붙이
 9. [Rq: 요청마다 "지금 누구인가"를 알려 주는 도우미](#9-rq-요청마다-지금-누구인가를-알려-주는-도우미)
 10. [쿠키와 XSS, HttpOnly](#10-쿠키와-xss-httponly)
 11. [JWT 액세스 토큰](#11-jwt-액세스-토큰)
-12. [Postman과 Swagger로 테스트하기](#12-postman과-swagger로-테스트하기)
-13. [커밋별 학습 가이드](#13-커밋별-학습-가이드)
-14. [테스트](#14-테스트)
-15. [알려진 문제와 남은 한계](#15-알려진-문제와-남은-한계)
-16. [자주 겪는 문제](#16-자주-겪는-문제)
+12. [관리자 API: 역할로 막기](#12-관리자-api-역할로-막기)
+13. [비밀번호 암호화 (BCrypt)](#13-비밀번호-암호화-bcrypt)
+14. [Spring Security와 인증 필터](#14-spring-security와-인증-필터)
+15. [Postman과 Swagger로 테스트하기](#15-postman과-swagger로-테스트하기)
+16. [커밋별 학습 가이드](#16-커밋별-학습-가이드)
+17. [테스트](#17-테스트)
+18. [알려진 문제와 남은 한계](#18-알려진-문제와-남은-한계)
+19. [자주 겪는 문제](#19-자주-겪는-문제)
 
 ---
 
@@ -61,7 +66,7 @@ curl -X POST http://localhost:8080/api/v1/posts \
   -d '{"title": "제목입니다", "content": "내용입니다"}'
 ```
 
-> 예전 단계에서 만든 `db_dev.mv.db`가 남아 있으면 샘플 회원의 apiKey가 무작위 값이라 `Bearer user1`이 통하지 않습니다. 앱을 끄고 DB 파일을 지운 뒤 다시 실행하세요([16번 항목](#16-자주-겪는-문제)).
+> 예전 단계에서 만든 `db_dev.mv.db`가 남아 있으면 샘플 회원의 apiKey가 무작위 값이거나 비밀번호가 평문이라 `Bearer user1`과 로그인이 통하지 않습니다. 앱을 끄고 DB 파일을 지운 뒤 다시 실행하세요([19번 항목](#19-자주-겪는-문제)).
 
 ### 로그인해서 쓰기
 
@@ -89,6 +94,9 @@ curl -X POST http://localhost:8080/api/v1/posts \
    ```
 3. 내 정보 확인: `GET /api/v1/members/me`
 4. 로그아웃: `DELETE /api/v1/members/logout` → 두 쿠키가 지워집니다.
+5. 관리자 API: `Authorization: Bearer admin`으로 `GET /api/v1/adm/members`, `GET /api/v1/adm/posts/count`
+
+> accessToken이 만료(20분)됐거나 망가졌는데 apiKey가 맞으면, 서버가 **새 accessToken을 발급**해서 응답의 `Set-Cookie`와 `Authorization` 헤더로 줍니다([9번 항목](#getactor의-현재-모습)).
 
 ---
 
@@ -100,11 +108,12 @@ curl -X POST http://localhost:8080/api/v1/posts \
 | 프레임워크 | Spring Boot 4.2.0 (Web MVC, Data JPA, Validation) |
 | DB | H2 (개발: 파일 `./db_dev`, 테스트: 메모리 `db_test`) |
 | JWT | jjwt 0.13.0 (`jjwt-api`, `jjwt-impl`, `jjwt-jackson`) |
+| 보안 | Spring Security (필터 체인, BCrypt `PasswordEncoder`) |
 | 기타 | Lombok, DevTools, springdoc-openapi (Swagger UI) |
 
 설정 파일은 `src/main/resources`에 있습니다.
 
-- `application.yaml`: 공통 설정. 기본 프로필은 `dev`. 실행되는 SQL과 바인딩 값을 로그로 보여 줍니다. 049부터 JWT 설정이 들어 있습니다.
+- `application.yaml`: 공통 설정. 기본 프로필은 `dev`. 실행되는 SQL과 바인딩 값을 로그로 보여 줍니다. 049부터 JWT 설정이, 066부터 `com.back: DEBUG` 로그 설정이 들어 있습니다.
   ```yaml
   custom:
     jwt:
@@ -127,17 +136,19 @@ com.back
 │   ├── home/home/controller            # 홈 화면
 │   ├── member/member
 │   │   ├── controller                  #   /api/v1/members (가입, 로그인, 내 정보, 로그아웃)
+│   │   │                               #   /api/v1/adm/members (관리자: 회원 목록·단건)
 │   │   ├── dto/MemberDto               #   응답용 회원 정보 (비밀번호·apiKey 제외)
-│   │   ├── entity/Member               #   username, password, nickname, apiKey
+│   │   ├── dto/MemberWithUsernameDto   #   + username (내 정보, 관리자 화면용)
+│   │   ├── entity/Member               #   username, password(BCrypt), nickname, apiKey, isAdmin()
 │   │   ├── repository                  #   findByUsername, findByApiKey
 │   │   └── service
-│   │       ├── MemberService           #   가입(중복 확인), 조회, 토큰 발급·해석 창구
+│   │       ├── MemberService           #   가입(비밀번호 암호화), 비밀번호 확인, 조회, 토큰 발급·해석 창구
 │   │       └── AuthTokenService        #   JWT 액세스 토큰 만들기·해석하기
 │   └── post
-│       ├── post                        # 글 (entity에 권한 체크 메서드)
+│       ├── post                        # 글 (entity에 권한 체크 메서드), /api/v1/adm/posts (관리자: 글 개수)
 │       └── postComment                 # 댓글 (entity에 권한 체크 메서드)
 ├── global
-│   ├── app/AppConfig                   # 지금 dev/test/prod 중 무엇인지 알려 줌
+│   ├── app/AppConfig                   # 지금 dev/test/prod 중 무엇인지 알려 줌, PasswordEncoder 빈
 │   ├── aspect/ResponseAspect           # RsData의 코드대로 HTTP 상태 코드를 맞춰 줌
 │   ├── exception/ServiceException      # "401-1" 같은 결과 코드를 담는 예외
 │   ├── globalExceptionHandler          # 예외를 깔끔한 JSON 응답으로 바꿔 줌
@@ -145,13 +156,15 @@ com.back
 │   ├── jpa/entity/BaseEntity           # id, 생성일, 수정일 공통 필드
 │   ├── rq/Rq                           # 요청에서 "지금 누구인가"를 꺼내 줌, 쿠키 굽기·지우기
 │   ├── rsData/RsData                   # 공통 응답 형식
+│   ├── security/SecurityConfig         # Spring Security 설정 (지금은 모두 허용 + 인증 필터 등록)
+│   ├── security/CustomAuthenticationFilter # 컨트롤러 전에 apiKey·accessToken 확인, 재발급
 │   ├── springDoc                       # Swagger 설정 (Bearer 로그인 버튼)
 │   └── webMvc                          # CORS 등 웹 설정
 └── standard/util/Ut                    # Ut.jwt.toString / isValid / payload
 ```
 
 **한 요청이 흘러가는 순서 (현재):**
-`Controller` → `rq.getActor()`로 "누구인가" 확인(인증) → `entity.checkActorCanXxx(actor)`로 "해도 되는가" 확인(인가) → `Service` → `Repository` → 응답은 **DTO**로
+`CustomAuthenticationFilter`(인증 정보가 있으면 먼저 확인, 틀리면 여기서 401) → `Controller` → `rq.getActor()`로 "누구인가" 확인(인증) → `entity.checkActorCanXxx(actor)` / `actor.isAdmin()`으로 "해도 되는가" 확인(인가) → `Service` → `Repository` → 응답은 **DTO**로
 
 ---
 
@@ -170,15 +183,16 @@ Post   (글)   1 ──── N PostComment (댓글)
 
 앱이 시작될 때 DB가 비어 있으면 만듭니다. 이미 데이터가 있으면 건너뜁니다.
 
-| id | username | password | nickname | apiKey (개발·테스트) |
-|---|---|---|---|---|
-| 1 | system | 1234 | 시스템 | `system` |
-| 2 | admin | 1234 | 관리자 | `admin` |
-| 3 | user1 | 1234 | 유저1 | `user1` |
-| 4 | user2 | 1234 | 유저2 | `user2` |
-| 5 | user3 | 1234 | 유저3 | `user3` |
+| id | username | password | nickname | apiKey (개발·테스트) | 관리자 |
+|---|---|---|---|---|---|
+| 1 | system | 1234 | 시스템 | `system` | O |
+| 2 | admin | 1234 | 관리자 | `admin` | O |
+| 3 | user1 | 1234 | 유저1 | `user1` | |
+| 4 | user2 | 1234 | 유저2 | `user2` | |
+| 5 | user3 | 1234 | 유저3 | `user3` | |
 
-새로 가입한 회원의 apiKey는 여전히 무작위 UUID입니다.
+- 새로 가입한 회원의 apiKey는 여전히 무작위 UUID입니다.
+- 064부터 비밀번호는 DB에 `1234`가 아니라 `$2a$10$...` 같은 **BCrypt 해시**로 저장됩니다. 로그인할 때 입력하는 값은 그대로 `1234`입니다.
 
 | 글 | 작성자 | 댓글 (작성자) |
 |---|---|---|
@@ -198,7 +212,7 @@ Post   (글)   1 ──── N PostComment (댓글)
 |---|---|---|---|
 | POST | `/api/v1/members` | 회원가입 `{"username","password","nickname"}` (각 2~30자) | 없음 |
 | POST | `/api/v1/members/login` | 로그인 `{"username","password"}`. apiKey·accessToken을 본문과 쿠키로 줌 | 없음 |
-| GET | `/api/v1/members/me` | 내 정보 | **필요** |
+| GET | `/api/v1/members/me` | 내 정보. 059부터 RsData로 감싸지 않고 `{id, createDate, modifyDate, username, name}`를 바로 줌 | **필요** |
 | DELETE | `/api/v1/members/logout` | 로그아웃. apiKey·accessToken 쿠키 삭제 | 없음 |
 
 ### 글 `/api/v1/posts`
@@ -220,6 +234,14 @@ Post   (글)   1 ──── N PostComment (댓글)
 | POST | `.../comments` | 댓글 작성. **인증된 회원이 작성자** | **필요** | |
 | PUT | `.../comments/{id}` | 댓글 수정 | **필요** | 작성자 본인만 (`403-1`) |
 | DELETE | `.../comments/{id}` | 댓글 삭제 | **필요** | 작성자 본인만 (`403-2`) |
+
+### 관리자 `/api/v1/adm/...` (059~061)
+
+| 메서드 | 경로 | 설명 | 인증 | 인가 |
+|---|---|---|---|---|
+| GET | `/api/v1/adm/members` | 회원 목록 (username 포함) | **필요** | 관리자만 (`403-1`) |
+| GET | `/api/v1/adm/members/{id}` | 회원 하나 | **필요** | 관리자만 (`403-1`) |
+| GET | `/api/v1/adm/posts/count` | 전체 글 개수 `{"all": 3}` | **필요** | 관리자만 (`403-1`) |
 
 DTO에는 **화면에 필요한 정보만** 담습니다(최소 공개 원칙). 글·댓글 응답에는 작성자의 `authorId`, `authorName`만 있고 비밀번호나 apiKey는 없습니다. apiKey와 accessToken은 **로그인에 성공한 본인에게만** 로그인 응답으로 줍니다.
 
@@ -243,10 +265,10 @@ public record RsData<T>(
 | `200-1` | 성공 | 로그인, 내 정보, 로그아웃, 수정·삭제 성공 |
 | `201-1` | 생성됨 | 회원가입, 글·댓글 작성 |
 | `400-1` | 잘못된 요청 | 입력값 검증 실패, JSON 문법 오류, 필수 헤더 누락 |
-| `401-1` | 인증 실패 | **인증 정보 없음 "로그인 후 이용해주세요."** / 로그인: 없는 아이디 |
-| `401-2` | 인증 실패 | **Authorization 헤더가 Bearer 형식이 아님** / 로그인: 틀린 비밀번호 |
+| `401-1` | 인증 실패 | **인증 정보 없음 "로그인 후 이용해주세요."** / 로그인: 없는 아이디, 틀린 비밀번호(064부터) |
+| `401-2` | 인증 실패 | **Authorization 헤더가 Bearer 형식이 아님** |
 | `401-3` | 인증 실패 | **API 키가 유효하지 않음** |
-| `403-1` | 권한 없음 | 남의 글·댓글 **수정** |
+| `403-1` | 권한 없음 | 남의 글·댓글 **수정**, 관리자가 아닌데 관리자 API 호출 "권한이 없습니다." |
 | `403-2` | 권한 없음 | 남의 글·댓글 **삭제** |
 | `404-1` | 없음 | 없는 글 번호 조회 |
 | `409-1` | 충돌 | 회원가입: 이미 존재하는 아이디 |
@@ -259,6 +281,7 @@ public record RsData<T>(
 1. **정상 응답:** `ResponseAspect`가 `RsData.statusCode`를 HTTP 상태로 설정
 2. **예외:** `GlobalExceptionHandler`가 예외를 `RsData`로 바꾸고 상태 설정
    (`ServiceException`, 검증 예외, `MissingRequestHeaderException` 등)
+3. **필터에서 난 예외 (068):** 필터는 컨트롤러보다 앞이라 `GlobalExceptionHandler`가 닿지 않습니다. 그래서 `CustomAuthenticationFilter`가 직접 `try/catch`로 `ServiceException`을 잡아 `{"resultCode", "msg"}` JSON을 씁니다.
 
 ---
 
@@ -277,7 +300,9 @@ public record RsData<T>(
 | 7 | 020~022 | `Authorization: Bearer {apiKey}` **헤더** | 헤더를 매번 붙여야 함 |
 | 8 | 027~034 | 인증 코드를 **`Rq.getActor()`** 한 곳으로 | |
 | 9 | 035~044 | **HttpOnly 쿠키**로도 받기 (헤더 없으면 쿠키) | 요청마다 apiKey로 DB 조회 |
-| 10 | 045~052 | **JWT accessToken** 먼저, 안 되면 apiKey | 다음 과제: 토큰만으로 회원 객체 만들기 |
+| 10 | 045~052 | **JWT accessToken** 먼저, 안 되면 apiKey | 토큰이 맞아도 DB 조회 |
+| 11 | 055~058 | 토큰이 유효하면 **DB 조회 없이** 토큰 내용으로 회원 객체, 무효하면 **재발급** | |
+| 12 | 063~069 | **Spring Security 필터**에서 인증 | 인증 코드가 필터와 `Rq` 두 곳에 중복 |
 
 각 단계의 핵심 코드:
 
@@ -300,7 +325,7 @@ return new RsData<>("200-1", "%s님 환영합니다.".formatted(member.getName()
 @RequestHeader("Authorization") String authorization
 ```
 
-8~10단계는 아래 9·10·11번 항목에서 자세히 다룹니다.
+8~12단계는 아래 9·10·11·14번 항목에서 자세히 다룹니다.
 
 ---
 
@@ -400,14 +425,20 @@ public Member getActor() {
         throw new ServiceException("401-1", "로그인 후 이용해주세요.");
 
     Member member = null;
+    boolean isAccessTokenExists = !accessToken.isBlank();
+    boolean isAccessTokenValid = false;
 
-    if (!accessToken.isBlank()) {
+    if (isAccessTokenExists) {
         Map<String, Object> payload = memberService.payload(accessToken);
 
         if (payload != null) {
             int id = (int) payload.get("id");
-            member = memberService.findById(id) // 임시코드, 추후 DB 조회 없이 회원객체 생성할 예정
-                    .orElse(null);
+            String username = (String) payload.get("username");
+            String name = (String) payload.get("name");
+
+            member = new Member(id, username, name);
+
+            isAccessTokenValid = true;
         }
     }
 
@@ -417,6 +448,13 @@ public Member getActor() {
                 .orElseThrow(() -> new ServiceException("401-3", "API 키가 유효하지 않습니다."));
     }
 
+    if (isAccessTokenExists && !isAccessTokenValid) {
+        String actorAccessToken = memberService.genAccessToken(member);
+
+        setCookie("accessToken", actorAccessToken);
+        setHeader("Authorization", actorAccessToken);
+    }
+
     return member;
 }
 ```
@@ -424,8 +462,13 @@ public Member getActor() {
 **순서를 말로 풀면**
 1. `Authorization` 헤더가 있으면 거기서, 없으면 쿠키에서 apiKey·accessToken을 꺼낸다. (**헤더가 쿠키보다 우선**)
 2. apiKey가 없으면 `401-1`.
-3. accessToken이 **유효하면** 그 토큰의 주인으로 인증한다.
-4. 토큰이 없거나 위조·만료됐으면 apiKey로 인증하고, 그것도 틀리면 `401-3`.
+3. accessToken이 **유효하면** 토큰 안의 `id`, `username`, `name`으로 **DB 조회 없이** 회원 객체를 만든다(056).
+4. 토큰이 없거나 위조·만료됐으면 apiKey로 DB에서 찾고, 그것도 틀리면 `401-3`.
+5. 토큰을 보냈는데 **무효였다면**, apiKey로 확인된 회원에게 **새 토큰을 발급**해서 쿠키와 `Authorization` 응답 헤더로 준다(057).
+
+**비유:** accessToken은 20분짜리 **출입증**, apiKey는 **신분증**입니다. 출입증이 멀쩡하면 그냥 통과, 출입증이 만료됐거나 이상하면 신분증을 확인한 뒤 통과시키고 **새 출입증**을 만들어 줍니다. 출입증을 아예 안 들고 왔으면 새로 만들어 주지는 않습니다.
+
+**토큰으로 만든 회원 객체의 한계:** 이 객체에는 id·username·name만 들어 있습니다. 그래서 가입일 같은 다른 정보가 필요한 내 정보(`/me`)는 `memberService.findById(actor.getId())`로 DB에서 다시 읽습니다. 이를 위해 `Member`에 `(id, username, name)` 생성자를, `BaseEntity.id`에 `@Setter(PROTECTED)`를 추가했습니다.
 
 **실제로 확인한 결과**
 
@@ -435,9 +478,13 @@ public Member getActor() {
 | `Authorization: Token user1` | `401-2` |
 | `Authorization: Bearer 없는키` | `401-3` |
 | 헤더 user1 + 쿠키 user2 | 유저1 (헤더 우선) |
-| `Bearer 아무키 {user1의 유효한 토큰}` | 유저1 (토큰 우선) |
-| `Bearer user3 {내용을 조작한 토큰}` | 유저3 (토큰 무시, apiKey로) |
+| `Bearer 아무키 {user1의 유효한 토큰}` | 유저1 (토큰 우선), **회원 조회 SQL 0번** |
+| `Bearer user1` (토큰 없음) | 유저1, 회원 조회 SQL 1번 |
+| `Bearer user3 {내용을 조작한 토큰}` | 유저3 (토큰 무시, apiKey로) + **새 토큰 재발급** |
+| `Bearer 틀린키 {틀린 토큰}` | `401-3`, 재발급 없음 |
 | 쿠키 `accessToken`만 | `401-1` (apiKey는 아직 필수) |
+
+> 직접 확인: 서버 비밀키로 서명하되 이름만 "토큰속이름"으로 넣은 user1 토큰으로 글을 쓰면, 작성자 이름이 DB의 "유저1"이 아니라 **"토큰속이름"**으로 나옵니다. 서버가 DB를 보지 않고 토큰만 믿었다는 증거입니다(글 테스트 `t105`).
 
 ---
 
@@ -512,10 +559,10 @@ eyJhbGciOiJIUzUxMiJ9 . eyJ1c2VybmFtZSI6InVzZXIxIiwiaWQiOjMsImlhdCI6...fQ . g16_X
      헤더(알고리즘)              내용(payload)                                 서명
 ```
 
-내용 부분은 **암호화가 아니라 단순 인코딩(Base64)**이라 누구나 읽을 수 있습니다. 그래서 비밀번호 같은 비밀 정보를 넣으면 안 됩니다. 우리 토큰에는 `id`, `username`, 발급 시각(`iat`), 만료 시각(`exp`)만 들어 있습니다.
+내용 부분은 **암호화가 아니라 단순 인코딩(Base64)**이라 누구나 읽을 수 있습니다. 그래서 비밀번호 같은 비밀 정보를 넣으면 안 됩니다. 우리 토큰에는 `id`, `username`, `name`(056부터), 발급 시각(`iat`), 만료 시각(`exp`)만 들어 있습니다.
 
 ```json
-{"username":"user1","id":3,"iat":1796888767,"exp":1796889967}
+{"username":"user1","id":3,"name":"유저1","iat":1797231036,"exp":1797232236}
 ```
 
 `exp - iat = 1200초 = 20분` (설정값)
@@ -543,40 +590,189 @@ Jwts.parser()
 String genAccessToken(Member member) {
     long id = member.getId();
     String username = member.getUsername();
+    String name = member.getName();
 
     return Ut.jwt.toString(
             secret,
             expireSeconds,
-            Map.of("id", id, "username", username)
+            Map.of("id", id, "username", username, "name", name)
     );
 }
 ```
 
 - 050: 로그인하면 accessToken을 발급해 **응답 본문과 쿠키**로 줍니다. 로그아웃하면 accessToken 쿠키도 지웁니다.
 - 050: `AuthTokenService`의 메서드는 `MemberService`를 통해서만 쓰도록 바깥 공개를 막았습니다(package-private).
-- 051: `Rq.getActor()`가 accessToken을 먼저 확인합니다([9번 항목](#getactor의-현재-모습)). 아직은 토큰의 id로 DB를 한 번 조회하는 **임시 코드**이고, 다음 과제는 DB 조회 없이 토큰만으로 회원 객체를 만드는 것입니다.
+- 051: `Rq.getActor()`가 accessToken을 먼저 확인합니다([9번 항목](#getactor의-현재-모습)). 처음에는 토큰의 id로 DB를 한 번 조회했습니다.
+- 056: 토큰에 `name`을 추가하고, 토큰이 유효하면 **DB 조회 없이** 토큰 내용으로 회원 객체를 만듭니다.
+- 057: 무효한 토큰은 apiKey로 확인한 뒤 **재발급**합니다.
 
 > 직접 확인: 토큰의 내용(id)을 다른 회원으로 바꿔치기하거나 서명을 한 글자 바꾸면 `isValid`가 `false`가 되고, `Rq`는 그 토큰을 무시하고 apiKey로 넘어갑니다.
 
 ---
 
-## 12. Postman과 Swagger로 테스트하기
+## 12. 관리자 API: 역할로 막기
+
+지금까지의 인가는 "**이 글의 주인인가**"였습니다. 관리자 API는 "**이 사람이 관리자인가**"라는, 사람의 **역할**에 따른 인가입니다.
+
+```java
+// Member.java (060)
+public boolean isAdmin() {
+    if ("system".equals(username)) return true;
+    if ("admin".equals(username)) return true;
+
+    return false;
+}
+```
+
+```java
+// ApiV1AdmPostController.count (061)
+Member actor = rq.getActor();
+
+if (!actor.isAdmin())
+    throw new ServiceException("403-1", "권한이 없습니다.");
+
+return new AdmPostCountResBody(
+        postService.count()
+);
+```
+
+- `isAdmin()`은 `username`만 보므로, 토큰으로 만든 회원 객체(DB 조회 없음)로도 판단할 수 있습니다.
+- 관리자 화면에는 아이디(`username`)도 보여야 해서 `MemberWithUsernameDto`를 따로 만들었습니다. 일반 응답용 `MemberDto`에는 여전히 아이디가 없습니다.
+
+| 요청한 사람 | 관리자 API 결과 |
+|---|---|
+| admin, system | 200 |
+| admin의 accessToken만 (apiKey 틀림) | 200 |
+| user1 | `403-1` "권한이 없습니다." (자기 자신의 정보도) |
+| 로그인 안 함 | `401-1` |
+
+> 직접 확인: 글 개수 API에서 관리자 검사를 지워도 "관리자는 성공한다"만 보는 테스트는 통과합니다. "일반 회원은 403"을 확인하는 테스트(`ApiV1AdmPostControllerTest.t101`)가 있어야 잡힙니다.
+
+---
+
+## 13. 비밀번호 암호화 (BCrypt)
+
+지금까지는 비밀번호를 DB에 `1234` 그대로 저장했습니다. DB가 유출되면 모든 회원의 비밀번호가 그대로 드러납니다. 064부터는 **BCrypt 해시**로 바꿔 저장합니다.
+
+```java
+// MemberService.join
+password = passwordEncoder.encode(password);   // "1234" → "$2a$10$gbSPlXTM..."
+
+// MemberService.checkPassword
+if (!passwordEncoder.matches(password, member.getPassword()))
+    throw new ServiceException("401-1", "비밀번호가 일치하지 않습니다.");
+```
+
+- **해시는 되돌릴 수 없습니다.** 그래서 로그인할 때는 "저장된 값을 풀어서 비교"하는 게 아니라, `matches`가 입력값을 같은 방식으로 다시 계산해서 비교합니다.
+- **솔트(salt):** BCrypt는 해시를 만들 때마다 임의의 값을 섞습니다. 그래서 user1과 user2가 똑같이 `1234`여도 저장값이 서로 다릅니다. 한 사람의 비밀번호를 알아내도 같은 비밀번호를 쓰는 다른 사람을 찾을 수 없습니다.
+- `PasswordEncoder`는 `SecurityConfig`에 만들었다가(064) `AppConfig`로 옮겼습니다(067).
+
+| 확인한 것 | 결과 |
+|---|---|
+| DB에 저장된 비밀번호 | `$2a$10$...` 해시. `1234`는 한 번도 저장되지 않음 |
+| user1, user2 (둘 다 `1234`) | 저장값이 서로 다름 |
+| 저장된 해시값 자체를 비밀번호로 사용 | 실패 |
+| 틀린 비밀번호 | `401-1` (064부터 401-2에서 바뀜) |
+
+---
+
+## 14. Spring Security와 인증 필터
+
+### Spring Security 추가 (063)
+
+`spring-boot-starter-security`를 넣기만 하면 **모든 요청에 로그인이 필요**해집니다. 그래서 `SecurityConfig`에서 일단 모두 허용(`permitAll`)으로 열어 두었습니다.
+
+```java
+http
+        .authorizeHttpRequests(
+                auth -> auth
+                        .requestMatchers("/favicon.ico").permitAll()
+                        .requestMatchers("/h2-console/**").permitAll()
+                        .requestMatchers("/**").permitAll()
+                        .anyRequest().authenticated()
+        )
+        .headers(
+                headers -> headers
+                        .frameOptions(
+                                HeadersConfigurer.FrameOptionsConfig::sameOrigin // H2 콘솔 화면을 iframe으로 보여 주기 위해
+                        )
+        )
+        .csrf(AbstractHttpConfigurer::disable)
+        .addFilterBefore(customAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+```
+
+- 이 설정만으로도 응답에 `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Cache-Control: no-store` 같은 **보안 헤더**가 자동으로 붙습니다.
+- 직접 확인: `SecurityConfig`를 지우면(스프링 기본값) 테스트 67개 중 60개가 실패합니다.
+
+### 필터란?
+
+필터는 요청이 **컨트롤러에 닿기 전에 먼저 지나가는 관문**입니다. `CustomAuthenticationFilter`는 `OncePerRequestFilter`를 상속해서 요청 하나에 **한 번만** 실행됩니다.
+
+```
+요청 → [Spring Security 필터들] → [CustomAuthenticationFilter] → DispatcherServlet → Controller
+                                         │
+                                         └ 여기서 401이면 컨트롤러까지 가지 않음
+```
+
+### 필터가 하는 일 (066~068)
+
+1. API(`/api/...`)가 아니면 그냥 통과
+2. 로그인·로그아웃이면 그냥 통과
+3. 헤더(없으면 쿠키)에서 apiKey·accessToken을 꺼냄. 둘 다 없으면 그냥 통과(로그인이 필요 없는 API일 수 있으니까)
+4. 있으면 `Rq.getActor()`와 같은 방식으로 인증하고, 무효한 토큰은 재발급
+5. 인증에 실패하면 **여기서 바로** JSON으로 401 응답
+
+```java
+@Override
+protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+    logger.debug("Processing request for " + request.getRequestURI());
+
+    try {
+        work(request, response, filterChain);
+    } catch (ServiceException e) {
+        RsData<Void> rsData = e.getRsData();
+        response.setContentType("application/json");
+        response.setStatus(rsData.statusCode());
+        response.getWriter().write("""
+                {
+                    "resultCode": "%s",
+                    "msg": "%s"
+                }
+                """.formatted(rsData.resultCode(), rsData.msg()));
+    }
+}
+```
+
+> **왜 `try/catch`가 필요한가:** 067 단계에는 이 처리가 없어서, Bearer 형식이 아닌 헤더를 보내면 **500 에러와 서버 내부 정보(스택 트레이스)**가 그대로 응답됐습니다. 필터는 `GlobalExceptionHandler`보다 앞단이라 평소의 예외 처리가 닿지 않기 때문입니다.
+
+**확인한 결과**
+
+| 요청 | 결과 |
+|---|---|
+| 요청 하나 | 필터 로그 정확히 1줄 (두 번 실행되지 않음) |
+| `Authorization: Token user1`로 `/me` | 필터가 `401-2` JSON으로 응답, 컨트롤러 도달 안 함 |
+| 예전 apiKey 쿠키를 달고 로그인 | 200 (로그인은 검사 생략) |
+| `Token user1` 헤더로 홈(`/`) | 200 (API가 아니라 검사 생략) |
+| 인증 정보 없이 글 목록 | 200 |
+
+---
+
+## 15. Postman과 Swagger로 테스트하기
 
 ### Postman
 
 1. **콜렉션 변수 `apiKey`:** 콜렉션 → Variables 탭에서 `apiKey` 추가. 요청에는 `{{apiKey}}`로 씁니다.
-2. **로그인할 때 자동 저장:** 로그인 요청의 Scripts → Post-response에 아래 스크립트를 넣습니다.
+2. **로그인할 때 자동 저장:** 로그인 요청의 Scripts → Post-response에 아래 스크립트를 넣습니다. `accessToken` 변수도 Variables 탭에 만들어 두세요.
    ```javascript
    if (pm.response.code === 200) {
-       const apiKey = pm.response.json().data?.apiKey;
+       const data = pm.response.json().data;
 
-       if (apiKey) {
-           pm.collectionVariables.set("apiKey", apiKey);
-           console.log("apiKey 저장 완료");
-       }
+       if (data?.apiKey) pm.collectionVariables.set("apiKey", data.apiKey);
+       if (data?.accessToken) pm.collectionVariables.set("accessToken", data.accessToken);
    }
    ```
-3. **Authorization 탭의 Bearer Token:** Auth Type을 Bearer Token으로 고르고 Token에 `{{apiKey}}`를 입력하면, Postman이 `Authorization: Bearer ...` 헤더를 붙여 줍니다.
+3. **Authorization 탭의 Bearer Token:** Auth Type을 Bearer Token으로 고르고 Token에 `{{apiKey}} {{accessToken}}`을 입력하면, Postman이 `Authorization: Bearer ...` 헤더를 붙여 줍니다. 변수 이름이 **빨간색**이면 그 변수가 없다는 뜻입니다.
+   - 재발급을 눈으로 보려면 Variables에서 `accessToken` 값의 한 글자를 바꾸고 요청해 보세요. 응답 헤더에 `Set-Cookie: accessToken=...`과 `Authorization: ...`이 생깁니다.
 4. **인증 정보 상속:** 요청은 폴더의, 폴더는 콜렉션의 인증 설정을 물려받을 수 있습니다. 요청의 Authorization 탭을 **Inherit auth from parent**로 두고 콜렉션에서 한 번만 Bearer Token을 설정하면 모든 요청에 적용됩니다.
 5. **쿠키:** 로그인하면 Postman이 쿠키를 저장해서 이후 요청에 자동으로 보냅니다. 응답 아래 **Cookies** 탭이나 오른쪽 위 Cookies에서 확인·삭제할 수 있습니다.
 
@@ -598,7 +794,7 @@ String genAccessToken(Member member) {
 
 ---
 
-## 13. 커밋별 학습 가이드
+## 16. 커밋별 학습 가이드
 
 ```bash
 git checkout 030        # 030 단계 코드로 이동 (태그 이름 = 커밋 번호)
@@ -606,7 +802,7 @@ git diff 029 030        # 029 → 030에서 무엇이 바뀌었는지 보기
 git checkout main       # 최신으로 돌아오기
 ```
 
-> 단계를 바꿔서 앱을 실행할 때는 `db_dev.mv.db`를 지우세요([16번 항목](#16-자주-겪는-문제)).
+> 단계를 바꿔서 앱을 실행할 때는 `db_dev.mv.db`를 지우세요([19번 항목](#19-자주-겪는-문제)).
 
 ### 1~2단계 앞부분: apiKey 인증 만들기
 
@@ -666,16 +862,39 @@ git checkout main       # 최신으로 돌아오기
 | `050` | 로그인 시 accessToken 발급 | |
 | `051` | accessToken 우선 인증 | |
 | `052` | 위조·만료 토큰 거절, 토큰 우선/대체 인증 테스트 | |
-| `053` | README (이 문서) | |
+| `053`~`054` | README (이 문서) | |
+
+### 6~7단계: 토큰만으로 인증, 재발급, 관리자, Security, 필터
+
+| 태그 | 내용 | 공부 포인트 |
+|---|---|---|
+| `055` | apiKey가 틀려도 유효한 토큰이면 글 작성 성공 테스트 | |
+| `056` | 토큰 내용으로 회원 객체 생성(DB 조회 없음), 토큰에 `name` | stateless 인증 |
+| `057` | 무효 토큰 재발급(쿠키 + `Authorization` 응답 헤더) | 출입증과 신분증 |
+| `058` | 재발급·DB 미조회 테스트 | |
+| `059` | 관리자 회원 목록, `MemberWithUsernameDto`, `/me` 응답 모양 변경 | |
+| `060` | 관리자 회원 단건, `isAdmin()` | 역할 기반 인가 |
+| `061` | 관리자 글 개수 | |
+| `062` | 관리자 API 권한 테스트 | |
+| `063` | Spring Security 추가, `SecurityConfig` | 필터 체인, 보안 헤더 |
+| `064` | 비밀번호 BCrypt 암호화 | 해시, 솔트 |
+| `065` | 비밀번호 저장 방식 테스트 | |
+| `066` | `CustomAuthenticationFilter` 뼈대 | `OncePerRequestFilter` |
+| `067` | 필터가 apiKey·accessToken 꺼내기, `PasswordEncoder`를 `AppConfig`로 | |
+| `068` | 필터에서 인증·재발급, 필터 예외를 JSON으로 | 필터 예외는 `GlobalExceptionHandler`가 못 잡음 |
+| `069` | 필터 테스트 | |
+| `070` | README (이 문서) | |
 
 **추천 공부 순서**
 1. `022`~`029`: 인증(401)과 인가(403)가 어떻게 다른지, 반복 코드가 `Rq`와 엔티티로 정리되는 과정
 2. `035`~`043`: 같은 요청을 curl로 헤더 / 쿠키로 각각 보내 보기. 브라우저 개발자도구(Application → Cookies)에서 HttpOnly 확인
 3. `045`~`051`: 로그인 응답의 accessToken을 [jwt.io](https://jwt.io) 같은 곳에 붙여 내용이 그대로 보이는 것 확인, 한 글자 바꿔서 거절되는 것 확인
+4. `056`~`057`: SQL 로그를 켜 둔 채 `Bearer 아무키 {토큰}`과 `Bearer user1`로 각각 글을 써 보고 회원 조회 SQL 개수 비교, 토큰을 망가뜨려 재발급 확인
+5. `063`~`068`: `SecurityConfig`를 지워 보고 무엇이 막히는지 확인, 필터의 `try/catch`를 지우고 Bearer 아닌 헤더를 보내 500이 되는 것 확인
 
 ---
 
-## 14. 테스트
+## 17. 테스트
 
 ```bash
 ./gradlew test
@@ -686,11 +905,13 @@ git checkout main       # 최신으로 돌아오기
 
 | 테스트 클래스 | 개수 | 검사 내용 |
 |---|---|---|
-| `ApiV1MemberControllerTest` | 16 | 가입, 로그인(쿠키 발급), 내 정보(헤더·쿠키), 로그아웃 |
+| `ApiV1MemberControllerTest` | 27 | 가입, 로그인(쿠키 발급), 내 정보(헤더·쿠키), 로그아웃, **재발급**, **BCrypt**, **필터 통과·차단** |
+| `ApiV1AdmMemberControllerTest` | 8 | 관리자 회원 목록·단건, 일반 회원 403, 비로그인 401, 관리자 토큰만으로 인정 |
 | `AuthTokenServiceTest` | 7 | JWT 생성·검증·내용 꺼내기, **다른 비밀키·조작·만료 토큰 거절** |
-| `ApiV1PostControllerTest` | 17 | 글 CRUD, 입력 검증, 인증 실패 3종, 권한 없음, 쿠키로 작성 |
+| `ApiV1PostControllerTest` | 21 | 글 CRUD, 입력 검증, 인증 실패 3종, 권한 없음, 쿠키로 작성, **토큰 속 정보로 작성자 생성** |
+| `ApiV1AdmPostControllerTest` | 3 | 관리자 글 개수, 일반 회원 403, 비로그인 401 |
 | `ApiV1PostCommentControllerTest` | 9 | 댓글 CRUD, 권한 없음, 인증된 작성자 |
-| **합계** | **49** | |
+| **합계** | **75** | |
 
 - 기본 흐름 테스트는 `t1`, `t2`, … 이고, **실패·경계 상황을 집중적으로 확인하는 추가 테스트는 `t101`부터** 번호를 붙여 구분했습니다.
 
@@ -714,7 +935,7 @@ ResultActions resultActions = mvc
 
 resultActions
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.name").value("유저3"));
+        .andExpect(jsonPath("$.name").value("유저3"));   // 059부터 /me는 RsData 없이 바로 응답
 ```
 
 ### 테스트가 진짜로 문제를 잡는지 확인하기 (일부러 고장 내기)
@@ -730,10 +951,19 @@ resultActions
 | `Rq`가 쿠키를 읽지 않게 | 내 정보, with apiKey Cookie / 쿠키로 글 작성 |
 | `Ut.jwt.isValid`가 항상 `true`를 돌려주게 | 다른 비밀키·조작·만료 토큰 3개 (**정상 토큰만 확인하는 테스트로는 못 잡음**) |
 | `Rq`가 accessToken을 무시하게 | 유효한 accessToken이 apiKey보다 우선 |
+| 작성자를 토큰 대신 DB에서 읽게 | 토큰 속 정보로 작성자 생성 (`t105`) |
+| 토큰이 멀쩡해도 항상 재발급하게 | 유효한 토큰은 재발급하지 않는다 |
+| 재발급 코드 삭제 | 만료·무효 토큰이면 재발급 |
+| `isAdmin()`이 항상 `true` | 다건·단건 조회 without permission |
+| 글 개수 API의 관리자 검사 삭제 | 일반 회원은 403-1 (**성공만 확인하는 테스트로는 못 잡음**) |
+| 가입할 때 `encode` 생략 | BCrypt 해시 저장, 솔트, 로그인 |
+| `SecurityConfig` 삭제 | 75개 중 60개 |
+| 필터의 `try/catch` 삭제 | 인증 실패 글 작성 테스트 3개 |
+| 필터가 로그인·로그아웃도 검사 | 예전 쿠키로 로그인, 틀린 헤더로 로그아웃 |
 
 ---
 
-## 15. 알려진 문제와 남은 한계
+## 18. 알려진 문제와 남은 한계
 
 직접 실행하고 일부러 고장 내 보며 찾은 점입니다. 아직 고치지 않은 것도 있으니, 직접 고쳐 보는 연습 과제로 써도 좋습니다.
 
@@ -743,17 +973,28 @@ resultActions
 | `AppConfig.isTest()`에 `!`가 붙어 반대로 동작 | 아직 쓰는 곳이 없어 영향 없음 | 그대로 |
 | 025~026 사이 댓글 컨트롤러: 내용이 너무 짧으면 RsData가 아닌 기본 에러 | 헤더 파라미터에 `@NotBlank` 등을 붙이면서 스프링의 메서드 검증이 켜졌는데, 댓글 컨트롤러에는 `@Validated`가 없어 `HandlerMethodValidationException`을 처리하는 곳이 없었음 | 027에서 헤더 파라미터가 사라지며 해결 |
 | 048~051 `Ut.jwt.isValid`를 망가뜨려도 기존 테스트는 통과 | "거절해야 하는 토큰" 테스트가 없음 | 052에서 직접 테스트 추가 |
-| 비밀번호를 평문으로 저장 | DB가 유출되면 비밀번호가 그대로 드러남 | 다음 과제: 비밀번호 해시 저장 |
-| 토큰 확인 후에도 DB를 한 번 조회 | JWT의 장점(DB 없이 확인)을 아직 못 살림 | 다음 과제 |
+| 비밀번호를 평문으로 저장 | DB가 유출되면 비밀번호가 그대로 드러남 | 064에서 BCrypt로 해결 |
+| 토큰 확인 후에도 DB를 한 번 조회 | JWT의 장점(DB 없이 확인)을 못 살림 | 056에서 해결 |
+| **필터 에러 메시지의 한글이 `???`로 깨짐** | 필터가 `application/json`만 지정해서 응답 문자 인코딩이 ISO-8859-1이 됨. MockMvc 테스트에서는 드러나지 않고 실제 앱에서만 보임 | 그대로. `response.setCharacterEncoding("UTF-8")`로 고칠 수 있음 |
+| **로그인이 필요 없는 API도 틀린 apiKey를 보내면 401** | 필터는 인증 정보가 있으면 무조건 검사함. 예: 틀린 키로 `GET /api/v1/posts` → 401-3 | 그대로 |
+| **예전 apiKey 쿠키가 남아 있으면 회원가입이 401-3** | 필터의 "검사 생략" 목록에 `/api/v1/members/join`이라고 적혀 있지만 실제 가입 주소는 `POST /api/v1/members` | 그대로 |
+| 토큰 재발급이 두 번 일어남 | 필터와 `Rq.getActor()`가 각각 재발급 → 응답에 `Set-Cookie: accessToken`이 2개 | 그대로 |
+| 인증 코드가 필터와 `Rq` 두 곳에 똑같이 있음 | 고칠 때 두 곳을 다 고쳐야 함 | 다음 과제: 필터에서 인증한 결과를 Spring Security에 넘기고 `Rq`는 그것을 꺼내 쓰기 |
+| 필터가 apiKey·accessToken 값을 DEBUG 로그로 남김 | 비밀 값이 로그 파일에 쌓임 | 그대로 |
+| 재발급 시 `Authorization` 응답 헤더에 `Bearer `가 없음 | 클라이언트가 그대로 다시 쓰려면 앞에 붙여야 함 | 그대로 |
+| 067 단계: Bearer 아닌 헤더 → 500 + 스택 트레이스 | 서버 내부 정보 노출 | 068에서 필터 `try/catch`로 해결 |
+| 061 단계: 관리자 검사를 지워도 기존 테스트 통과 | "일반 회원은 막힌다" 테스트가 없음 | 062에서 직접 테스트 추가 |
 | JWT 비밀키가 공개 저장소에 있음 | 연습용. 실제로는 환경 변수 등으로 분리해야 함 | 그대로 |
 
 ---
 
-## 16. 자주 겪는 문제
+## 19. 자주 겪는 문제
 
-### `Bearer user1`이 401-3을 낸다 / 앱 실행 후 500 에러가 난다
+### `Bearer user1`이 401-3을 낸다 / `1234`로 로그인이 안 된다 / 앱 실행 후 500 에러가 난다
 
-개발용 DB(`db_dev.mv.db`)는 파일에 저장되어 **이전 데이터가 계속 남고**, `BaseInitData`는 데이터가 이미 있으면 샘플 데이터를 다시 만들지 않습니다. 053 이전에 만들어진 DB라면 샘플 회원의 apiKey가 무작위 UUID라서 `Bearer user1`이 통하지 않습니다.
+개발용 DB(`db_dev.mv.db`)는 파일에 저장되어 **이전 데이터가 계속 남고**, `BaseInitData`는 데이터가 이미 있으면 샘플 데이터를 다시 만들지 않습니다.
+- 040 이전에 만들어진 DB: 샘플 회원의 apiKey가 무작위 UUID라서 `Bearer user1`이 통하지 않습니다.
+- 064 이전에 만들어진 DB: 비밀번호가 평문 `1234`로 저장돼 있어서 BCrypt 비교에 실패하고 로그인이 `401-1`이 됩니다.
 
 **해결:** 앱을 끄고 DB 파일을 지운 뒤 다시 실행합니다.
 
@@ -768,6 +1009,14 @@ rm -f db_dev.mv.db db_dev.trace.db
 ### 브라우저 콘솔의 `document.cookie`에 apiKey가 안 보인다
 
 정상입니다. `HttpOnly` 쿠키는 자바스크립트에서 보이지 않는 것이 목적입니다. 개발자도구 → Application → Cookies에서 확인하세요.
+
+### 에러 메시지가 `"API ?? ???? ????."`처럼 깨진다
+
+인증 필터가 보내는 에러(401-2, 401-3)에서만 생깁니다. 필터가 응답 문자 인코딩을 지정하지 않아서입니다([18번 항목](#18-알려진-문제와-남은-한계)). `resultCode`는 정상이니 코드로 판단하세요.
+
+### 응답 헤더에 새 accessToken이 안 나온다
+
+정상일 수 있습니다. 재발급은 **토큰을 보냈는데 그 토큰이 무효할 때만** 일어납니다. 토큰을 안 보냈거나(`Bearer user1`) 유효한 토큰이면 재발급하지 않습니다.
 
 ### `Authorization: Bearer {accessToken}`만 보냈더니 401-3
 
