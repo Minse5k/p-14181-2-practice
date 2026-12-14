@@ -6,7 +6,6 @@ import com.back.domain.post.post.entity.Post;
 import com.back.domain.post.post.service.PostService;
 import jakarta.servlet.http.Cookie;
 import org.hamcrest.Matchers;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -269,8 +268,6 @@ public class ApiV1PostControllerTest {
                 .andDo(print());
 
         resultActions
-                .andExpect(handler().handlerType(ApiV1PostController.class))
-                .andExpect(handler().methodName("write"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.resultCode").value("401-3"))
                 .andExpect(jsonPath("$.msg").value("API 키가 유효하지 않습니다."));
@@ -515,8 +512,7 @@ public class ApiV1PostControllerTest {
                 .andDo(print());
 
         resultActions
-                .andExpect(handler().handlerType(ApiV1PostController.class))
-                .andExpect(handler().methodName("write"))
+                // 인증 필터가 컨트롤러에 닿기 전에 막으므로 handler는 검사하지 않는다
                 .andExpect(status().isUnauthorized())
                 // 027부터 인증은 Rq.getActor()가 맡는다. 없는 apiKey는 401-3
                 .andExpect(jsonPath("$.resultCode").value("401-3"))
@@ -526,7 +522,6 @@ public class ApiV1PostControllerTest {
         assertThat(postService.count()).isEqualTo(postCountBefore);
     }
 
-    @Disabled("필터가 401-2 예외를 아직 JSON으로 바꾸지 못해 500이 된다. 필터 예외 처리를 추가하는 068에서 다시 켠다.")
     @Test
     @DisplayName("글 작성, with non-Bearer authorization header")
     void t103() throws Exception {
@@ -549,8 +544,7 @@ public class ApiV1PostControllerTest {
                 .andDo(print());
 
         resultActions
-                .andExpect(handler().handlerType(ApiV1PostController.class))
-                .andExpect(handler().methodName("write"))
+                // 인증 필터가 컨트롤러에 닿기 전에 막으므로 handler는 검사하지 않는다
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.resultCode").value("401-2"))
                 .andExpect(jsonPath("$.msg").value("Authorization 헤더가 Bearer 형식이 아닙니다."));
