@@ -132,13 +132,11 @@ public class ApiV1MemberControllerTest {
                 .andExpect(handler().handlerType(ApiV1MemberController.class))
                 .andExpect(handler().methodName("me"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.resultCode").value("200-1"))
-                .andExpect(jsonPath("$.msg").value("%s님의 정보입니다.".formatted(member.getName())))
-                .andExpect(jsonPath("$.data").exists())
-                .andExpect(jsonPath("$.data.id").value(member.getId()))
-                .andExpect(jsonPath("$.data.createDate").value(Matchers.startsWith(member.getCreateDate().toString().substring(0, 20))))
-                .andExpect(jsonPath("$.data.modifyDate").value(Matchers.startsWith(member.getModifyDate().toString().substring(0, 20))))
-                .andExpect(jsonPath("$.data.name").value(member.getName()));
+                .andExpect(jsonPath("$.id").value(member.getId()))
+                .andExpect(jsonPath("$.createDate").value(Matchers.startsWith(member.getCreateDate().toString().substring(0, 20))))
+                .andExpect(jsonPath("$.modifyDate").value(Matchers.startsWith(member.getModifyDate().toString().substring(0, 20))))
+                .andExpect(jsonPath("$.username").value(member.getUsername()))
+                .andExpect(jsonPath("$.name").value(member.getName()));
     }
 
     @Test
@@ -160,13 +158,11 @@ public class ApiV1MemberControllerTest {
                 .andExpect(handler().handlerType(ApiV1MemberController.class))
                 .andExpect(handler().methodName("me"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.resultCode").value("200-1"))
-                .andExpect(jsonPath("$.msg").value("%s님의 정보입니다.".formatted(member.getName())))
-                .andExpect(jsonPath("$.data").exists())
-                .andExpect(jsonPath("$.data.id").value(member.getId()))
-                .andExpect(jsonPath("$.data.createDate").value(Matchers.startsWith(member.getCreateDate().toString().substring(0, 20))))
-                .andExpect(jsonPath("$.data.modifyDate").value(Matchers.startsWith(member.getModifyDate().toString().substring(0, 20))))
-                .andExpect(jsonPath("$.data.name").value(member.getName()));
+                .andExpect(jsonPath("$.id").value(member.getId()))
+                .andExpect(jsonPath("$.createDate").value(Matchers.startsWith(member.getCreateDate().toString().substring(0, 20))))
+                .andExpect(jsonPath("$.modifyDate").value(Matchers.startsWith(member.getModifyDate().toString().substring(0, 20))))
+                .andExpect(jsonPath("$.username").value(member.getUsername()))
+                .andExpect(jsonPath("$.name").value(member.getName()));
     }
 
     @Test
@@ -352,8 +348,8 @@ public class ApiV1MemberControllerTest {
         // Rq.getActor()는 헤더를 먼저 보고, 헤더가 없을 때만 쿠키를 본다
         resultActions
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(headerOwner.getId()))
-                .andExpect(jsonPath("$.data.name").value("유저1"));
+                .andExpect(jsonPath("$.id").value(headerOwner.getId()))
+                .andExpect(jsonPath("$.name").value("유저1"));
     }
 
     @Test
@@ -386,7 +382,7 @@ public class ApiV1MemberControllerTest {
 
         resultActions
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("유저1"));
+                .andExpect(jsonPath("$.name").value("유저1"));
 
         assertThat(memberService.findByUsername("system").get().getApiKey()).isEqualTo("system");
     }
@@ -411,7 +407,7 @@ public class ApiV1MemberControllerTest {
         // 2. 그 쿠키로 내 정보를 볼 수 있다
         mvc.perform(get("/api/v1/members/me").cookie(loginCookie))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("유저2"));
+                .andExpect(jsonPath("$.name").value("유저2"));
 
         // 3. 로그아웃하면 서버가 같은 이름의 빈 쿠키(maxAge=0)를 내려 준다
         Cookie logoutCookie = mvc
@@ -443,7 +439,7 @@ public class ApiV1MemberControllerTest {
 
         resultActions
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("유저1"));
+                .andExpect(jsonPath("$.name").value("유저1"));
     }
 
     @Test
@@ -466,7 +462,7 @@ public class ApiV1MemberControllerTest {
 
         resultActions
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("유저3"));
+                .andExpect(jsonPath("$.name").value("유저3"));
     }
 
     @Test
@@ -538,7 +534,7 @@ public class ApiV1MemberControllerTest {
 
         resultActions
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("유저1"));
+                .andExpect(jsonPath("$.name").value("유저1"));
     }
 
     @Test
