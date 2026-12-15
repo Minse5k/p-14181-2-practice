@@ -11,7 +11,8 @@ Spring Boot로 만든 **글·댓글 REST API**에 **"누가 썼는지"를 붙이
 - 5단계: **JWT 액세스 토큰**을 발급하고, DB 조회 없이 검증할 수 있는 토큰으로 인증
 - 6단계: 토큰만으로 회원 객체 만들기(DB 조회 0번), 무효한 토큰 **자동 재발급**, **관리자 전용 API**
 - 7단계: **Spring Security** 도입, 비밀번호 **BCrypt 암호화**, 인증을 **필터**에서 처리
-- 커밋 하나가 학습 단계 하나입니다. 커밋마다 `001` ~ `070` 태그가 붙어 있어서, 원하는 단계로 코드를 되돌려 가며 공부할 수 있습니다.
+- 8단계: 인증 결과를 **Spring Security에 등록**(`SecurityUser`, `ROLE_ADMIN`), 주소별 접근 규칙을 **`SecurityConfig` 한곳**에서 관리, `Rq`는 필터가 넣어 준 회원을 꺼내 쓰기만
+- 커밋 하나가 학습 단계 하나입니다. 커밋마다 `001` ~ `079` 태그가 붙어 있어서, 원하는 단계로 코드를 되돌려 가며 공부할 수 있습니다.
 
 ---
 
@@ -243,6 +244,9 @@ Post   (글)   1 ──── N PostComment (댓글)
 | GET | `/api/v1/adm/members/{id}` | 회원 하나 | **필요** | 관리자만 (`403-1`) |
 | GET | `/api/v1/adm/posts/count` | 전체 글 개수 `{"all": 3}` | **필요** | 관리자만 (`403-1`) |
 
+- 076부터 "인증 없음/필요/관리자만" 구분은 각 컨트롤러가 아니라 **`SecurityConfig`의 규칙표**가 정합니다([14번 항목](#정문-규칙표-securityconfig-075076)). 그래서 막히는 요청은 컨트롤러까지 가지 않습니다.
+- `{id}`, `{postId}` 자리는 **숫자만** 공개 규칙에 맞습니다. `/api/v1/posts/abc`처럼 숫자가 아니면 "그 밖의 API"로 분류되어 로그인 안 한 사람에게는 `401-1`이 납니다.
+
 DTO에는 **화면에 필요한 정보만** 담습니다(최소 공개 원칙). 글·댓글 응답에는 작성자의 `authorId`, `authorName`만 있고 비밀번호나 apiKey는 없습니다. apiKey와 accessToken은 **로그인에 성공한 본인에게만** 로그인 응답으로 줍니다.
 
 ---
@@ -399,7 +403,11 @@ public class Rq {
 
 > 직접 확인: 세 사용자가 동시에 글 30개를 써도 작성자가 30개 모두 정확했습니다.
 
-### `getActor()`의 현재 모습
+> **077에서 `@RequestScope`가 다시 붙었습니다.** 077부터 `Rq`는 "지금 요청한 회원"을 **자기 필드에 직접 저장**합니다. 필드에 값을 담는 객체가 앱 전체에 하나뿐이면, 동시에 들어온 user1과 user2의 요청이 같은 칸을 덮어쓸 수 있습니다. 그래서 이제는 요청마다 새 `Rq`를 만들어야 합니다([아래](#077-rq는-명찰만-들고-있다)).
+
+### 인증 순서 (076까지는 `Rq.getActor()` 안에, 077부터는 인증 필터 안에)
+
+아래 코드는 076까지의 `Rq.getActor()`입니다. 077부터는 **같은 내용이 인증 필터(`CustomAuthenticationFilter`)에만** 있고, `Rq`에서는 지워졌습니다. 순서와 결과는 같습니다.
 
 ```java
 public Member getActor() {
@@ -485,6 +493,37 @@ public Member getActor() {
 | 쿠키 `accessToken`만 | `401-1` (apiKey는 아직 필수) |
 
 > 직접 확인: 서버 비밀키로 서명하되 이름만 "토큰속이름"으로 넣은 user1 토큰으로 글을 쓰면, 작성자 이름이 DB의 "유저1"이 아니라 **"토큰속이름"**으로 나옵니다. 서버가 DB를 보지 않고 토큰만 믿었다는 증거입니다(글 테스트 `t105`).
+
+> 077부터 달라진 점: `Authorization: Bearer`처럼 **한 단어만** 보내면 인증 정보가 없는 것으로 봅니다(071). 그래서 위 표의 "아무것도 없음"과 같아져, 공개 API는 통과하고 로그인이 필요한 API는 `401-1`입니다.
+
+### 077: Rq는 명찰만 들고 있다
+
+```java
+@RequestScope
+@Component
+@RequiredArgsConstructor
+public class Rq {
+    private final HttpServletRequest req;
+    private final HttpServletResponse resp;
+
+    @Getter
+    @Setter
+    private Member actor;   // 인증 필터가 넣어 준 "지금 요청한 회원"
+
+    // getHeader, getCookieValue, setCookie, setHeader, deleteCookie ...
+}
+```
+
+```java
+// CustomAuthenticationFilter (인증을 마친 뒤)
+rq.setActor(member);
+```
+
+- **비유:** 예전에는 정문 경비(필터)가 신분증을 확인한 뒤에도, 사무실 직원(`Rq`)이 **같은 사람의 신분증을 또 확인**했습니다. 이제 경비가 확인 결과를 **명찰에 적어 넘기고**, 직원은 명찰만 읽습니다.
+- 컨트롤러 코드는 그대로 `rq.getActor()`입니다. 다만 이제는 아무것도 확인하지 않고 꺼내기만 합니다.
+- 덕분에 인증 코드가 한 곳(필터)에만 남고, 재발급도 **한 번만** 일어납니다(076까지는 필터와 `Rq`가 각각 재발급해서 `Set-Cookie: accessToken`이 2개였음).
+
+> 직접 확인: `rq.setActor(member);` 한 줄을 지우면 글·댓글 작성 등 **테스트 22개가 실패**합니다(작성자가 `null`).
 
 ---
 
@@ -636,6 +675,8 @@ return new AdmPostCountResBody(
 );
 ```
 
+> **075부터는 이 검사가 컨트롤러에서 사라졌습니다.** 관리자 확인은 `SecurityConfig`의 `.requestMatchers("/api/*/adm/**").hasRole("ADMIN")` 한 줄이 맡습니다([14번 항목](#정문-규칙표-securityconfig-075076)). 위 코드는 그 전 단계의 모습입니다.
+
 - `isAdmin()`은 `username`만 보므로, 토큰으로 만든 회원 객체(DB 조회 없음)로도 판단할 수 있습니다.
 - 관리자 화면에는 아이디(`username`)도 보여야 해서 `MemberWithUsernameDto`를 따로 만들었습니다. 일반 응답용 `MemberDto`에는 여전히 아이디가 없습니다.
 
@@ -680,7 +721,7 @@ if (!passwordEncoder.matches(password, member.getPassword()))
 
 ### Spring Security 추가 (063)
 
-`spring-boot-starter-security`를 넣기만 하면 **모든 요청에 로그인이 필요**해집니다. 그래서 `SecurityConfig`에서 일단 모두 허용(`permitAll`)으로 열어 두었습니다.
+`spring-boot-starter-security`를 넣기만 하면 **모든 요청에 로그인이 필요**해집니다. 그래서 `SecurityConfig`에서 일단 모두 허용(`permitAll`)으로 열어 두었습니다. (이 규칙은 075~076에서 [주소별 규칙표](#정문-규칙표-securityconfig-075076)로 바뀝니다.)
 
 ```java
 http
@@ -719,8 +760,9 @@ http
 1. API(`/api/...`)가 아니면 그냥 통과
 2. 로그인·로그아웃이면 그냥 통과
 3. 헤더(없으면 쿠키)에서 apiKey·accessToken을 꺼냄. 둘 다 없으면 그냥 통과(로그인이 필요 없는 API일 수 있으니까)
-4. 있으면 `Rq.getActor()`와 같은 방식으로 인증하고, 무효한 토큰은 재발급
+4. 있으면 [9번 항목의 순서](#인증-순서-076까지는-rqgetactor-안에-077부터는-인증-필터-안에)대로 인증하고, 무효한 토큰은 재발급
 5. 인증에 실패하면 **여기서 바로** JSON으로 401 응답
+6. (072~077) 성공하면 그 회원을 Spring Security와 `Rq`에 기록하고 다음으로 넘김
 
 ```java
 @Override
@@ -731,7 +773,7 @@ protected void doFilterInternal(HttpServletRequest request, HttpServletResponse 
         work(request, response, filterChain);
     } catch (ServiceException e) {
         RsData<Void> rsData = e.getRsData();
-        response.setContentType("application/json");
+        response.setContentType("application/json; charset=UTF-8"); // 071: charset이 없으면 한글이 ???로 깨짐
         response.setStatus(rsData.statusCode());
         response.getWriter().write("""
                 {
@@ -754,6 +796,126 @@ protected void doFilterInternal(HttpServletRequest request, HttpServletResponse 
 | 예전 apiKey 쿠키를 달고 로그인 | 200 (로그인은 검사 생략) |
 | `Token user1` 헤더로 홈(`/`) | 200 (API가 아니라 검사 생략) |
 | 인증 정보 없이 글 목록 | 200 |
+
+### Spring Security에 인증 결과 알리기 (072~074)
+
+지금까지 필터는 회원을 확인하고도 **Spring Security에게는 아무 말도 하지 않았습니다**. 그래서 Spring Security는 모든 요청을 "익명 사용자(`anonymousUser`)"로 알고 있었고, "관리자만", "로그인한 사람만" 같은 규칙을 맡길 수 없었습니다.
+
+```java
+// CustomAuthenticationFilter, 인증 성공 후
+Collection<? extends GrantedAuthority> authorities = member.isAdmin() ?
+        List.of(new SimpleGrantedAuthority("ROLE_ADMIN")) : List.of();   // 074: 관리자 도장
+
+UserDetails user = new SecurityUser(                                       // 073: 우리만의 양식
+        member.getId(),
+        member.getUsername(),
+        member.getName(),
+        authorities
+);
+
+Authentication authentication = new UsernamePasswordAuthenticationToken(
+        user,
+        user.getPassword(),
+        user.getAuthorities()
+);
+
+SecurityContextHolder.getContext().setAuthentication(authentication);    // 072: 장부에 기록
+```
+
+```java
+// SecurityUser (073)
+@Getter
+public class SecurityUser extends User {
+    private final int id;
+    private final String name;
+
+    public SecurityUser(int id, String username, String name, Collection<? extends GrantedAuthority> authorities) {
+        super(username, "", authorities); // 이미 확인된 사람의 기록이라 비밀번호는 담지 않음
+        this.id = id;
+        this.name = name;
+    }
+}
+```
+
+- **`SecurityContext`** = 이번 요청의 "출입 장부". 요청이 끝나면 지워집니다(서버가 로그인 상태를 기억하지 않는 stateless 방식).
+- Spring Security 기본 양식(`User`)에는 아이디·비밀번호·권한 칸만 있어서, 회원 번호와 이름 칸을 늘린 `SecurityUser`를 만들었습니다.
+- **`ROLE_` 접두어**는 Spring Security의 약속입니다. 규칙에 `hasRole("ADMIN")`이라고 쓰면 `ROLE_ADMIN` 권한을 찾습니다.
+- 이 세 단계만으로는 **겉으로 바뀌는 동작이 없습니다.** 장부를 보고 문을 막는 규칙은 075부터 생깁니다.
+
+> 직접 확인: 장부는 요청이 끝나면 지워져서 일반 테스트로는 볼 수 없습니다. 그래서 보안 필터 바로 뒤에 "엿보기 필터"를 붙인 테스트(`CustomAuthenticationFilterTest`)로 확인합니다. user1은 권한 없음, admin·system은 `ROLE_ADMIN`, 인증 정보가 없으면 `ROLE_ANONYMOUS`입니다.
+
+### 정문 규칙표: SecurityConfig (075~076)
+
+```java
+.authorizeHttpRequests(
+        auth -> auth
+                .requestMatchers(                                   // ① 글·댓글 보기는 누구나
+                        HttpMethod.GET,
+                        "/api/*/posts",
+                        "/api/*/posts/{id:\\d+}",
+                        "/api/*/posts/{postId:\\d+}/comments",
+                        "/api/*/posts/{postId:\\d+}/comments/{id:\\d+}"
+                ).permitAll()
+                .requestMatchers(                                   // ② 로그인·로그아웃은 누구나
+                        "/api/*/members/login",
+                        "/api/*/members/logout"
+                ).permitAll()
+                .requestMatchers(                                   // ③ 회원가입은 누구나
+                        HttpMethod.POST,
+                        "/api/*/members"
+                ).permitAll()
+                .requestMatchers("/api/*/adm/**").hasRole("ADMIN")  // ④ 관리자 주소는 관리자만
+                .requestMatchers("/api/*/**").authenticated()       // ⑤ 나머지 API는 로그인한 사람만
+                .anyRequest().permitAll()                           // ⑥ API가 아닌 주소(홈, H2 콘솔 등)는 통과
+)
+```
+
+- 위에서부터 차례로 보고 **처음 맞는 줄**을 따릅니다. 그래서 넓은 규칙(⑤, ⑥)은 맨 아래에 둡니다.
+- `*`는 `v1`, `v2` 같은 버전 자리, `{id:\\d+}`는 "숫자만"이라는 뜻입니다.
+- ④가 생기면서 관리자 컨트롤러 안의 `isAdmin()` 검사는 지웠습니다. **규칙이 한곳에 모여 있으니** 누가 어디에 들어갈 수 있는지 한눈에 보입니다.
+
+**막혔을 때의 응답도 JSON으로**
+
+Spring Security는 원래 막을 때 빈 본문이나 HTML을 보냅니다. API 형식에 맞게 바꿨습니다.
+
+```java
+.exceptionHandling(
+        exceptionHandling -> exceptionHandling
+                .authenticationEntryPoint(          // 누군지 모름 → 401
+                        (request, response, authException) -> {
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.setStatus(401);
+                            response.getWriter().write("""
+                                    { "resultCode": "401-1", "msg": "로그인 후 이용해주세요." }
+                                    """);
+                        }
+                )
+                .accessDeniedHandler(               // 누군지는 알지만 권한 없음 → 403
+                        (request, response, accessDeniedException) -> {
+                            response.setContentType("application/json;charset=UTF-8");
+                            response.setStatus(403);
+                            response.getWriter().write("""
+                                    { "resultCode": "403-1", "msg": "권한이 없습니다." }
+                                    """);
+                        }
+                )
+)
+```
+
+**확인한 결과**
+
+| 요청 | admin | user1 | 로그인 안 함 |
+|---|---|---|---|
+| 관리자 API 3개 | 200 | `403-1` | `401-1` |
+| 글·댓글 보기 | 200 | 200 | 200 |
+| 글 쓰기 | 201 | 201 | `401-1` |
+| 회원가입 / 로그인 / 로그아웃 | | | 201 / 200 / 200 |
+| `/api/v1/posts/abc` | | | `401-1` (숫자가 아니라 ①에 안 맞고 ⑤로 떨어짐) |
+
+> 직접 확인
+> - ④를 지우면 일반 회원도 관리자 API가 200이 되어 **6개 테스트가 실패**합니다. 컨트롤러 검사를 지웠으니 이 한 줄이 유일한 문지기입니다.
+> - ①에서 `"/api/*/posts/{id:\\d+}"` 한 줄만 빠져도 **글 하나 보기가 401**로 막힙니다(글 목록은 되는데 글은 못 여는 상태). 규칙표를 고칠 때는 테스트로 꼭 확인해야 하는 이유입니다.
+> - 401 응답기를 기본값으로 되돌리면, 로그인 안 한 요청에 401이 아니라 **403**이 나갑니다.
 
 ---
 
@@ -885,12 +1047,27 @@ git checkout main       # 최신으로 돌아오기
 | `069` | 필터 테스트 | |
 | `070` | README (이 문서) | |
 
+### 8단계: Spring Security에 인증 맡기기
+
+| 태그 | 내용 | 공부 포인트 |
+|---|---|---|
+| `071` | 필터 에러 응답에 UTF-8 지정, `Bearer` 한 단어 헤더 처리 | 응답 문자 인코딩 |
+| `072` | 인증된 회원을 `SecurityContext`에 등록 | 요청마다의 출입 장부 |
+| `073` | `SecurityUser`(회원 번호·이름 칸 추가) | `UserDetails` 확장 |
+| `074` | 관리자에게 `ROLE_ADMIN` 권한 | `GrantedAuthority`, `ROLE_` 접두어 |
+| `075` | 관리자 주소는 `hasRole("ADMIN")`, 401·403을 JSON으로, 컨트롤러의 관리자 검사 삭제 | `authenticationEntryPoint`, `accessDeniedHandler` |
+| `076` | 주소별 규칙표 완성(보기·로그인·가입은 누구나, 나머지 API는 로그인 필요) | 규칙 순서, `{id:\\d+}` |
+| `077` | `Rq`에서 인증 코드 삭제, 필터가 `rq.setActor()` | 중복 제거, `@RequestScope` |
+| `078` | Security 등록 내용·재발급 1회·UTF-8·`Bearer` 한 단어·숫자 아닌 번호 테스트 | 요청 중간을 엿보는 테스트 |
+| `079` | README (이 문서) | |
+
 **추천 공부 순서**
 1. `022`~`029`: 인증(401)과 인가(403)가 어떻게 다른지, 반복 코드가 `Rq`와 엔티티로 정리되는 과정
 2. `035`~`043`: 같은 요청을 curl로 헤더 / 쿠키로 각각 보내 보기. 브라우저 개발자도구(Application → Cookies)에서 HttpOnly 확인
 3. `045`~`051`: 로그인 응답의 accessToken을 [jwt.io](https://jwt.io) 같은 곳에 붙여 내용이 그대로 보이는 것 확인, 한 글자 바꿔서 거절되는 것 확인
 4. `056`~`057`: SQL 로그를 켜 둔 채 `Bearer 아무키 {토큰}`과 `Bearer user1`로 각각 글을 써 보고 회원 조회 SQL 개수 비교, 토큰을 망가뜨려 재발급 확인
 5. `063`~`068`: `SecurityConfig`를 지워 보고 무엇이 막히는지 확인, 필터의 `try/catch`를 지우고 Bearer 아닌 헤더를 보내 500이 되는 것 확인
+6. `072`~`077`: `CustomAuthenticationFilterTest`를 돌려 장부에 무엇이 적히는지 보고, `SecurityConfig` 규칙표의 줄을 하나씩 빼 가며 어떤 요청이 401·403으로 바뀌는지 확인
 
 ---
 
@@ -905,13 +1082,14 @@ git checkout main       # 최신으로 돌아오기
 
 | 테스트 클래스 | 개수 | 검사 내용 |
 |---|---|---|
-| `ApiV1MemberControllerTest` | 27 | 가입, 로그인(쿠키 발급), 내 정보(헤더·쿠키), 로그아웃, **재발급**, **BCrypt**, **필터 통과·차단** |
+| `ApiV1MemberControllerTest` | 30 | 가입, 로그인(쿠키 발급), 내 정보(헤더·쿠키), 로그아웃, **재발급(한 번만)**, **BCrypt**, **필터 통과·차단**, **에러 응답 UTF-8** |
 | `ApiV1AdmMemberControllerTest` | 8 | 관리자 회원 목록·단건, 일반 회원 403, 비로그인 401, 관리자 토큰만으로 인정 |
 | `AuthTokenServiceTest` | 7 | JWT 생성·검증·내용 꺼내기, **다른 비밀키·조작·만료 토큰 거절** |
-| `ApiV1PostControllerTest` | 21 | 글 CRUD, 입력 검증, 인증 실패 3종, 권한 없음, 쿠키로 작성, **토큰 속 정보로 작성자 생성** |
+| `ApiV1PostControllerTest` | 24 | 글 CRUD, 입력 검증, 인증 실패 3종, 권한 없음, 쿠키로 작성, **토큰 속 정보로 작성자 생성**, **`Bearer` 한 단어**, **숫자 아닌 글 번호** |
 | `ApiV1AdmPostControllerTest` | 3 | 관리자 글 개수, 일반 회원 403, 비로그인 401 |
 | `ApiV1PostCommentControllerTest` | 9 | 댓글 CRUD, 권한 없음, 인증된 작성자 |
-| **합계** | **75** | |
+| `CustomAuthenticationFilterTest` | 4 | Spring Security 장부에 적힌 `SecurityUser`(번호·아이디·이름), `ROLE_ADMIN`, 익명 사용자 |
+| **합계** | **85** | |
 
 - 기본 흐름 테스트는 `t1`, `t2`, … 이고, **실패·경계 상황을 집중적으로 확인하는 추가 테스트는 `t101`부터** 번호를 붙여 구분했습니다.
 
@@ -960,6 +1138,13 @@ resultActions
 | `SecurityConfig` 삭제 | 75개 중 60개 |
 | 필터의 `try/catch` 삭제 | 인증 실패 글 작성 테스트 3개 |
 | 필터가 로그인·로그아웃도 검사 | 예전 쿠키로 로그인, 틀린 헤더로 로그아웃 |
+| `SecurityUser`의 이름 칸에 아이디를 넣음 | 장부에 번호·아이디·이름이 담긴다 |
+| 관리자에게 `ROLE_ADMIN`을 안 줌 | 관리자 API 성공 테스트들 + 장부 권한 테스트 (7개) |
+| 규칙표에서 `hasRole("ADMIN")` 줄 삭제 | 일반 회원·비로그인 관리자 API 테스트 (6개) |
+| 규칙표의 "보기는 누구나"를 로그인 필요로 | 글·댓글 조회 (6개) |
+| 재발급 쿠키를 두 번 보냄 | 재발급 쿠키는 한 번만 (`t122`) |
+| 필터 에러 응답의 `charset=UTF-8` 삭제 | `t123` (**처음엔 못 잡았음**: MockMvc가 인코딩 기본값을 UTF-8로 채워 주기 때문. 응답 헤더 글자를 직접 보도록 고침) |
+| `rq.setActor(member)` 삭제 | 22개 |
 
 ---
 
@@ -975,11 +1160,13 @@ resultActions
 | 048~051 `Ut.jwt.isValid`를 망가뜨려도 기존 테스트는 통과 | "거절해야 하는 토큰" 테스트가 없음 | 052에서 직접 테스트 추가 |
 | 비밀번호를 평문으로 저장 | DB가 유출되면 비밀번호가 그대로 드러남 | 064에서 BCrypt로 해결 |
 | 토큰 확인 후에도 DB를 한 번 조회 | JWT의 장점(DB 없이 확인)을 못 살림 | 056에서 해결 |
-| **필터 에러 메시지의 한글이 `???`로 깨짐** | 필터가 `application/json`만 지정해서 응답 문자 인코딩이 ISO-8859-1이 됨. MockMvc 테스트에서는 드러나지 않고 실제 앱에서만 보임 | 그대로. `response.setCharacterEncoding("UTF-8")`로 고칠 수 있음 |
+| 필터 에러 메시지의 한글이 `???`로 깨짐 | 필터가 `application/json`만 지정해서 응답 문자 인코딩이 ISO-8859-1이 됨. MockMvc 테스트에서는 드러나지 않고 실제 앱에서만 보임 | 071에서 `charset=UTF-8`을 붙여 해결 |
 | **로그인이 필요 없는 API도 틀린 apiKey를 보내면 401** | 필터는 인증 정보가 있으면 무조건 검사함. 예: 틀린 키로 `GET /api/v1/posts` → 401-3 | 그대로 |
-| **예전 apiKey 쿠키가 남아 있으면 회원가입이 401-3** | 필터의 "검사 생략" 목록에 `/api/v1/members/join`이라고 적혀 있지만 실제 가입 주소는 `POST /api/v1/members` | 그대로 |
-| 토큰 재발급이 두 번 일어남 | 필터와 `Rq.getActor()`가 각각 재발급 → 응답에 `Set-Cookie: accessToken`이 2개 | 그대로 |
-| 인증 코드가 필터와 `Rq` 두 곳에 똑같이 있음 | 고칠 때 두 곳을 다 고쳐야 함 | 다음 과제: 필터에서 인증한 결과를 Spring Security에 넘기고 `Rq`는 그것을 꺼내 쓰기 |
+| **예전 apiKey 쿠키가 남아 있으면 회원가입이 401-3** | 필터의 "검사 생략" 목록에 `/api/v1/members/join`이라고 적혀 있지만 실제 가입 주소는 `POST /api/v1/members`. 규칙표(076)에서는 가입을 허용해도, 그보다 앞선 필터가 틀린 쿠키를 보고 먼저 막음 | 그대로 |
+| 토큰 재발급이 두 번 일어남 | 필터와 `Rq.getActor()`가 각각 재발급 → 응답에 `Set-Cookie: accessToken`이 2개 | 077에서 해결(인증은 필터에서만) |
+| 인증 코드가 필터와 `Rq` 두 곳에 똑같이 있음 | 고칠 때 두 곳을 다 고쳐야 함 | 077에서 해결(`Rq`는 필터가 넣어 준 회원을 꺼내기만) |
+| 숫자가 아닌 글 번호(`/api/v1/posts/abc`)가 400이 아니라 401 | 규칙표의 공개 규칙이 숫자만 받아서, 로그인 안 한 사람에게는 "로그인 필요"로 보임. 로그인한 사람은 예전처럼 400인데, 이 400은 `RsData`가 아닌 스프링 기본 에러 응답이고 개발 실행(devtools)에서는 스택 트레이스까지 담김 | 076부터. 큰 문제는 아니지만 응답 의미가 달라짐 |
+| 컨트롤러가 받는 회원 정보가 인증 방법에 따라 다름 | 토큰으로 인증하면 `Rq.getActor()`는 id·username·name만 있는 객체, apiKey로 인증하면 DB에서 읽은 전체 객체 | 그대로. 가입일 등이 필요하면 `/me`처럼 DB에서 다시 읽어야 함 |
 | 필터가 apiKey·accessToken 값을 DEBUG 로그로 남김 | 비밀 값이 로그 파일에 쌓임 | 그대로 |
 | 재발급 시 `Authorization` 응답 헤더에 `Bearer `가 없음 | 클라이언트가 그대로 다시 쓰려면 앞에 붙여야 함 | 그대로 |
 | 067 단계: Bearer 아닌 헤더 → 500 + 스택 트레이스 | 서버 내부 정보 노출 | 068에서 필터 `try/catch`로 해결 |
@@ -1012,7 +1199,15 @@ rm -f db_dev.mv.db db_dev.trace.db
 
 ### 에러 메시지가 `"API ?? ???? ????."`처럼 깨진다
 
-인증 필터가 보내는 에러(401-2, 401-3)에서만 생깁니다. 필터가 응답 문자 인코딩을 지정하지 않아서입니다([18번 항목](#18-알려진-문제와-남은-한계)). `resultCode`는 정상이니 코드로 판단하세요.
+`068`~`070` 단계에서 인증 필터가 보내는 에러(401-2, 401-3)에서만 생깁니다. 필터가 응답 문자 인코딩을 지정하지 않아서입니다([18번 항목](#18-알려진-문제와-남은-한계)). **`071`부터는 고쳐졌습니다.** 예전 단계를 보고 있다면 `resultCode`로 판단하세요.
+
+### 로그인했는데 관리자 API가 403이다 / 로그인 안 했는데 403이 아니라 401이다
+
+정상입니다. **401은 "누군지 모름"**(인증 정보가 없거나 틀림), **403은 "누군지는 알지만 권한 없음"**입니다. 관리자 API는 `admin`, `system` 계정만 200입니다.
+
+### 글 번호에 숫자가 아닌 값을 넣었더니 401이 난다
+
+`076`부터의 동작입니다. 규칙표의 "보기는 누구나" 규칙은 **숫자 번호만** 받기 때문에, `abc` 같은 값은 "로그인이 필요한 그 밖의 API"로 분류됩니다([14번 항목](#정문-규칙표-securityconfig-075076)).
 
 ### 응답 헤더에 새 accessToken이 안 나온다
 
