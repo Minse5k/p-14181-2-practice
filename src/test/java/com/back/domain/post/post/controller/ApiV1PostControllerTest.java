@@ -629,4 +629,58 @@ public class ApiV1PostControllerTest {
                 .andExpect(handler().methodName("getItems"))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    @DisplayName("글 단건조회, 번호 자리에 숫자가 아니면 공개 규칙에 맞지 않아 로그인 필요(401-1)로 막힌다")
+    void t107() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/posts/abc")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(result -> assertThat(result.getHandler()).isNull())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"));
+    }
+
+    @Test
+    @DisplayName("글 목록, Authorization 헤더가 Bearer 한 단어뿐이면 인증 정보가 없는 것으로 보고 통과시킨다")
+    void t108() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/posts")
+                                .header("Authorization", "Bearer")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(handler().handlerType(ApiV1PostController.class))
+                .andExpect(handler().methodName("getItems"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("글 작성, Authorization 헤더가 Bearer 한 단어뿐이면 로그인 안 한 것으로 보고 401-1")
+    void t109() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/posts")
+                                .header("Authorization", "Bearer")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "title": "제목",
+                                            "content": "내용"
+                                        }
+                                        """)
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(result -> assertThat(result.getHandler()).isNull())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"));
+    }
 }

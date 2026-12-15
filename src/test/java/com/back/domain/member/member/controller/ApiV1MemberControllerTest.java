@@ -683,4 +683,64 @@ public class ApiV1MemberControllerTest {
                 .andExpect(jsonPath("$.resultCode").value("401-3"))
                 .andExpect(jsonPath("$.msg").exists());
     }
+
+    @Test
+    @DisplayName("재발급, accessToken이 틀리면 새 accessToken 쿠키는 한 번만 내려간다")
+    void t122() throws Exception {
+        Member actor = memberService.findByUsername("user1").get();
+
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer " + actor.getApiKey() + " wrong-access-token")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isOk())
+                .andExpect(header().exists("Authorization"))
+                .andExpect(result -> {
+                    long accessTokenCookieCount = result.getResponse().getHeaders("Set-Cookie").stream()
+                            .filter(cookie -> cookie.startsWith("accessToken="))
+                            .count();
+
+                    assertThat(accessTokenCookieCount).isEqualTo(1);
+                });
+    }
+
+    @Test
+    @DisplayName("인증 필터가 직접 만든 에러 응답(401-3)도 UTF-8이라 한글이 깨지지 않는다")
+    void t123() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                                .header("Authorization", "Bearer wrong-api-key")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-3"))
+                // MockMvc는 응답 인코딩 기본값을 UTF-8로 채워 주므로, 서버가 Content-Type 헤더에 직접 적었는지를 본다
+                .andExpect(header().string("Content-Type", org.hamcrest.Matchers.containsStringIgnoringCase("charset=UTF-8")))
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains("API 키가 유효하지 않습니다."));
+    }
+
+    @Test
+    @DisplayName("로그인이 필요한 주소를 인증 없이 부르면 Spring Security가 UTF-8 JSON으로 401-1을 준다")
+    void t124() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        get("/api/v1/members/me")
+                )
+                .andDo(print());
+
+        resultActions
+                .andExpect(result -> assertThat(result.getHandler()).isNull())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.resultCode").value("401-1"))
+                // MockMvc는 응답 인코딩 기본값을 UTF-8로 채워 주므로, 서버가 Content-Type 헤더에 직접 적었는지를 본다
+                .andExpect(header().string("Content-Type", org.hamcrest.Matchers.containsStringIgnoringCase("charset=UTF-8")))
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains("로그인 후 이용해주세요."));
+    }
 }
