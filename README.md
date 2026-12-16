@@ -12,7 +12,8 @@ Spring Boot로 만든 **글·댓글 REST API**에 **"누가 썼는지"를 붙이
 - 6단계: 토큰만으로 회원 객체 만들기(DB 조회 0번), 무효한 토큰 **자동 재발급**, **관리자 전용 API**
 - 7단계: **Spring Security** 도입, 비밀번호 **BCrypt 암호화**, 인증을 **필터**에서 처리
 - 8단계: 인증 결과를 **Spring Security에 등록**(`SecurityUser`, `ROLE_ADMIN`), 주소별 접근 규칙을 **`SecurityConfig` 한곳**에서 관리, `Rq`는 필터가 넣어 준 회원을 꺼내 쓰기만
-- 커밋 하나가 학습 단계 하나입니다. 커밋마다 `001` ~ `079` 태그가 붙어 있어서, 원하는 단계로 코드를 되돌려 가며 공부할 수 있습니다.
+- 9단계: 회원 정보를 **`SecurityContext` 한 곳**에만 두기, 에러 응답을 `ObjectMapper`로, **쿠키 보안 강화**(`Secure`, `SameSite`), **CORS**를 보안 단계로, 테스트는 `@WithUserDetails`
+- 커밋 하나가 학습 단계 하나입니다. 커밋마다 `001` ~ `092` 태그가 붙어 있어서, 원하는 단계로 코드를 되돌려 가며 공부할 수 있습니다.
 
 ---
 
@@ -78,8 +79,8 @@ curl -X POST http://localhost:8080/api/v1/posts \
      -d '{"username": "user1", "password": "1234"}'
    ```
    ```
-   Set-Cookie: apiKey=user1; Path=/; HttpOnly
-   Set-Cookie: accessToken=eyJhbGciOiJIUzUxMiJ9....; Path=/; HttpOnly
+   Set-Cookie: apiKey=user1; Expires=...; Max-Age=31536000; Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Strict
+   Set-Cookie: accessToken=eyJhbGciOiJIUzUxMiJ9....; Expires=...; Max-Age=31536000; Domain=localhost; Path=/; Secure; HttpOnly; SameSite=Strict
 
    {"resultCode":"200-1","msg":"유저1님 환영합니다.",
     "data":{"item":{"id":3,...,"name":"유저1"},"apiKey":"user1","accessToken":"eyJhbGciOiJIUzUxMiJ9...."}}
@@ -97,7 +98,7 @@ curl -X POST http://localhost:8080/api/v1/posts \
 4. 로그아웃: `DELETE /api/v1/members/logout` → 두 쿠키가 지워집니다.
 5. 관리자 API: `Authorization: Bearer admin`으로 `GET /api/v1/adm/members`, `GET /api/v1/adm/posts/count`
 
-> accessToken이 만료(20분)됐거나 망가졌는데 apiKey가 맞으면, 서버가 **새 accessToken을 발급**해서 응답의 `Set-Cookie`와 `Authorization` 헤더로 줍니다([9번 항목](#getactor의-현재-모습)).
+> accessToken이 만료(20분)됐거나 망가졌는데 apiKey가 맞으면, 서버가 **새 accessToken을 발급**해서 응답의 `Set-Cookie`와 `Authorization` 헤더로 줍니다([9번 항목](#인증-순서-076까지는-rqgetactor-안에-077부터는-인증-필터-안에)).
 
 ---
 
@@ -140,7 +141,7 @@ com.back
 │   │   │                               #   /api/v1/adm/members (관리자: 회원 목록·단건)
 │   │   ├── dto/MemberDto               #   응답용 회원 정보 (비밀번호·apiKey 제외)
 │   │   ├── dto/MemberWithUsernameDto   #   + username (내 정보, 관리자 화면용)
-│   │   ├── entity/Member               #   username, password(BCrypt), nickname, apiKey, isAdmin()
+│   │   ├── entity/Member               #   username, password(BCrypt), nickname, apiKey, isAdmin(), getAuthorities()
 │   │   ├── repository                  #   findByUsername, findByApiKey
 │   │   └── service
 │   │       ├── MemberService           #   가입(비밀번호 암호화), 비밀번호 확인, 조회, 토큰 발급·해석 창구
@@ -149,7 +150,7 @@ com.back
 │       ├── post                        # 글 (entity에 권한 체크 메서드), /api/v1/adm/posts (관리자: 글 개수)
 │       └── postComment                 # 댓글 (entity에 권한 체크 메서드)
 ├── global
-│   ├── app/AppConfig                   # 지금 dev/test/prod 중 무엇인지 알려 줌, PasswordEncoder 빈
+│   ├── app/AppConfig                   # 지금 dev/test/prod 중 무엇인지 알려 줌, PasswordEncoder 빈, Ut.json에 ObjectMapper 전달
 │   ├── aspect/ResponseAspect           # RsData의 코드대로 HTTP 상태 코드를 맞춰 줌
 │   ├── exception/ServiceException      # "401-1" 같은 결과 코드를 담는 예외
 │   ├── globalExceptionHandler          # 예외를 깔끔한 JSON 응답으로 바꿔 줌
@@ -157,15 +158,16 @@ com.back
 │   ├── jpa/entity/BaseEntity           # id, 생성일, 수정일 공통 필드
 │   ├── rq/Rq                           # 요청에서 "지금 누구인가"를 꺼내 줌, 쿠키 굽기·지우기
 │   ├── rsData/RsData                   # 공통 응답 형식
-│   ├── security/SecurityConfig         # Spring Security 설정 (지금은 모두 허용 + 인증 필터 등록)
+│   ├── security/SecurityConfig         # Spring Security 설정 (주소별 규칙표, 401·403 JSON, CORS)
 │   ├── security/CustomAuthenticationFilter # 컨트롤러 전에 apiKey·accessToken 확인, 재발급
-│   ├── springDoc                       # Swagger 설정 (Bearer 로그인 버튼)
-│   └── webMvc                          # CORS 등 웹 설정
-└── standard/util/Ut                    # Ut.jwt.toString / isValid / payload
+│   ├── security/SecurityUser           # Spring Security에 등록하는 회원 정보 (번호, 아이디, 이름, 권한)
+│   ├── security/CustomUserDetailsService # 아이디로 SecurityUser 찾기 (테스트의 @WithUserDetails가 사용)
+│   └── springDoc                       # Swagger 설정 (Bearer 로그인 버튼)
+└── standard/util/Ut                    # Ut.jwt (토큰), Ut.json (객체 → JSON)
 ```
 
 **한 요청이 흘러가는 순서 (현재):**
-`CustomAuthenticationFilter`(인증 정보가 있으면 먼저 확인, 틀리면 여기서 401) → `Controller` → `rq.getActor()`로 "누구인가" 확인(인증) → `entity.checkActorCanXxx(actor)` / `actor.isAdmin()`으로 "해도 되는가" 확인(인가) → `Service` → `Repository` → 응답은 **DTO**로
+`CustomAuthenticationFilter`(인증 정보가 있으면 먼저 확인, 틀리면 여기서 401) → `SecurityConfig` 규칙표(로그인이 필요한가, 관리자만인가) → `Controller` → `rq.getActor()`로 확인된 회원 꺼내기 → `entity.checkActorCanXxx(actor)`로 "내 글인가" 확인(인가) → `Service` → `Repository` → 응답은 **DTO**로
 
 ---
 
@@ -285,7 +287,7 @@ public record RsData<T>(
 1. **정상 응답:** `ResponseAspect`가 `RsData.statusCode`를 HTTP 상태로 설정
 2. **예외:** `GlobalExceptionHandler`가 예외를 `RsData`로 바꾸고 상태 설정
    (`ServiceException`, 검증 예외, `MissingRequestHeaderException` 등)
-3. **필터에서 난 예외 (068):** 필터는 컨트롤러보다 앞이라 `GlobalExceptionHandler`가 닿지 않습니다. 그래서 `CustomAuthenticationFilter`가 직접 `try/catch`로 `ServiceException`을 잡아 `{"resultCode", "msg"}` JSON을 씁니다.
+3. **필터에서 난 예외 (068):** 필터는 컨트롤러보다 앞이라 `GlobalExceptionHandler`가 닿지 않습니다. 그래서 `CustomAuthenticationFilter`가 직접 `try/catch`로 `ServiceException`을 잡아 JSON을 씁니다. 082부터는 `RsData`를 그대로 변환하므로 다른 에러와 똑같이 `"data": null`도 들어 있습니다.
 
 ---
 
@@ -307,6 +309,7 @@ public record RsData<T>(
 | 10 | 045~052 | **JWT accessToken** 먼저, 안 되면 apiKey | 토큰이 맞아도 DB 조회 |
 | 11 | 055~058 | 토큰이 유효하면 **DB 조회 없이** 토큰 내용으로 회원 객체, 무효하면 **재발급** | |
 | 12 | 063~069 | **Spring Security 필터**에서 인증 | 인증 코드가 필터와 `Rq` 두 곳에 중복 |
+| 13 | 071~080 | 인증은 **필터 한 곳**, 결과는 **`SecurityContext` 한 곳** | |
 
 각 단계의 핵심 코드:
 
@@ -329,7 +332,7 @@ return new RsData<>("200-1", "%s님 환영합니다.".formatted(member.getName()
 @RequestHeader("Authorization") String authorization
 ```
 
-8~12단계는 아래 9·10·11·14번 항목에서 자세히 다룹니다.
+8~13단계는 아래 9·10·11·14번 항목에서 자세히 다룹니다.
 
 ---
 
@@ -404,6 +407,7 @@ public class Rq {
 > 직접 확인: 세 사용자가 동시에 글 30개를 써도 작성자가 30개 모두 정확했습니다.
 
 > **077에서 `@RequestScope`가 다시 붙었습니다.** 077부터 `Rq`는 "지금 요청한 회원"을 **자기 필드에 직접 저장**합니다. 필드에 값을 담는 객체가 앱 전체에 하나뿐이면, 동시에 들어온 user1과 user2의 요청이 같은 칸을 덮어쓸 수 있습니다. 그래서 이제는 요청마다 새 `Rq`를 만들어야 합니다([아래](#077-rq는-명찰만-들고-있다)).
+> **080에서 다시 빠졌습니다.** `Rq`가 회원을 필드에 저장하지 않고 `SecurityContext`에서 꺼내게 되면서, 나눠 가질 값이 없어졌기 때문입니다([아래](#080-rq는-장부를-펼쳐서-읽는다)).
 
 ### 인증 순서 (076까지는 `Rq.getActor()` 안에, 077부터는 인증 필터 안에)
 
@@ -525,6 +529,36 @@ rq.setActor(member);
 
 > 직접 확인: `rq.setActor(member);` 한 줄을 지우면 글·댓글 작성 등 **테스트 22개가 실패**합니다(작성자가 `null`).
 
+### 080: Rq는 장부를 펼쳐서 읽는다
+
+077에서는 필터가 같은 회원을 **두 곳**(`SecurityContext`와 `Rq`)에 적었습니다. 080부터는 `SecurityContext`에만 적고, `Rq`는 필요할 때 읽습니다.
+
+```java
+@Component
+@RequiredArgsConstructor
+public class Rq {
+    private final HttpServletRequest req;
+    private final HttpServletResponse resp;
+
+    public Member getActor() {
+        return Optional.ofNullable(
+                        SecurityContextHolder
+                                .getContext()
+                                .getAuthentication()
+                )
+                .map(Authentication::getPrincipal)
+                .filter(principal -> principal instanceof SecurityUser)   // 익명 사용자는 걸러짐
+                .map(principal -> (SecurityUser) principal)
+                .map(securityUser -> new Member(securityUser.getId(), securityUser.getUsername(), securityUser.getName()))
+                .orElse(null);
+    }
+}
+```
+
+- 같은 정보를 두 곳에 적으면 한쪽만 바뀌어 어긋날 수 있습니다. 한 곳이면 그럴 일이 없습니다.
+- `getActor()`가 주는 회원에는 이제 **항상 번호·아이디·이름만** 있습니다. 가입일처럼 다른 정보가 필요하면 `/me`처럼 DB에서 다시 찾습니다.
+- 테스트에서 `@WithUserDetails`로 로그인한 척할 수 있는 것도, `Rq`가 장부를 읽기 때문입니다([17번 항목](#로그인한-상태로-시작하기-withuserdetails-087088)).
+
 ---
 
 ## 10. 쿠키와 XSS, HttpOnly
@@ -552,7 +586,7 @@ public void setCookie(String name, String value) {
     cookie.setPath("/");        // 사이트의 모든 주소에 쿠키를 보냄
     cookie.setHttpOnly(true);   // 자바스크립트에서 못 읽게
 
-    // 값이 없다면 해당 쿠키변수를 삭제하라는 뜻
+    // 값이 없다면 해당 쿠키변수를 삭제하라는 뜻 (089에서 속성이 더 늘어남, 아래 참고)
     if (value.isBlank()) {
         cookie.setMaxAge(0);
     }
@@ -575,11 +609,35 @@ Set-Cookie: apiKey=; Expires=Thu, 01 Jan 1970 00:00:10 GMT; Path=/; HttpOnly
 
 > 다른 예제에서는 `Max-Age=0`이 보이기도 하는데 여기서는 `Expires=1970년...`만 보입니다. 코드가 틀린 게 아니라, 쿠키를 헤더 글자로 바꾸는 **Tomcat 11**이 수명 0을 "이미 지난 날짜"로 적기 때문입니다. 효과는 똑같습니다.
 
+### 쿠키를 더 안전하게 (089)
+
+```java
+cookie.setPath("/");
+cookie.setHttpOnly(true);
+cookie.setDomain("localhost");
+cookie.setSecure(true);
+cookie.setAttribute("SameSite", "Strict");
+
+if (value.isBlank()) cookie.setMaxAge(0);
+else cookie.setMaxAge(60 * 60 * 24 * 365);   // 1년
+```
+
+| 설정 | 뜻 |
+|---|---|
+| `Secure` | 암호화된 연결(https)로만 보냄. 브라우저는 `http://localhost`를 예외로 허용 |
+| `SameSite=Strict` | **다른 사이트에서 시작된 요청**에는 쿠키를 붙이지 않음. 남의 사이트가 내 로그인 상태를 몰래 이용하는 공격(CSRF)을 막음 |
+| `Domain=localhost` | `localhost`에서만 쓰는 쿠키 |
+| `Max-Age` 1년 | 브라우저를 꺼도 로그인이 유지됨. 전에는 브라우저를 끄면 사라지는 쿠키였음 |
+
+- 로그아웃 쿠키도 **같은 `Domain`·`Path`로** 보내야 브라우저가 같은 쿠키로 보고 지웁니다. 둘 다 `setCookie`를 거치므로 저절로 맞습니다.
+
+**직접 확인 (브라우저에서):** `http://localhost`로 열면 로그인 → `/me` 200 → 로그아웃 → `/me` 401입니다. 같은 앱을 `http://127.0.0.1`로 열면 **로그인은 200인데 `/me`는 401**입니다. 주소가 `Domain`과 달라 브라우저가 쿠키를 버리기 때문입니다.
+
 ### 헤더와 쿠키를 둘 다 받는 이유 (037~038)
 
 - 브라우저(웹 화면)는 쿠키가 편합니다. 로그인만 하면 이후 요청에 자동으로 실립니다.
 - 모바일 앱, 다른 서버, Postman 같은 곳은 헤더가 편합니다.
-- 그래서 `Rq.getActor()`는 **헤더를 먼저 보고, 없으면 쿠키**를 봅니다.
+- 그래서 인증할 때 **헤더를 먼저 보고, 없으면 쿠키**를 봅니다(077부터는 인증 필터가 담당).
 
 ---
 
@@ -641,7 +699,7 @@ String genAccessToken(Member member) {
 
 - 050: 로그인하면 accessToken을 발급해 **응답 본문과 쿠키**로 줍니다. 로그아웃하면 accessToken 쿠키도 지웁니다.
 - 050: `AuthTokenService`의 메서드는 `MemberService`를 통해서만 쓰도록 바깥 공개를 막았습니다(package-private).
-- 051: `Rq.getActor()`가 accessToken을 먼저 확인합니다([9번 항목](#getactor의-현재-모습)). 처음에는 토큰의 id로 DB를 한 번 조회했습니다.
+- 051: `Rq.getActor()`가 accessToken을 먼저 확인합니다([9번 항목](#인증-순서-076까지는-rqgetactor-안에-077부터는-인증-필터-안에)). 처음에는 토큰의 id로 DB를 한 번 조회했습니다.
 - 056: 토큰에 `name`을 추가하고, 토큰이 유효하면 **DB 조회 없이** 토큰 내용으로 회원 객체를 만듭니다.
 - 057: 무효한 토큰은 apiKey로 확인한 뒤 **재발급**합니다.
 
@@ -762,7 +820,7 @@ http
 3. 헤더(없으면 쿠키)에서 apiKey·accessToken을 꺼냄. 둘 다 없으면 그냥 통과(로그인이 필요 없는 API일 수 있으니까)
 4. 있으면 [9번 항목의 순서](#인증-순서-076까지는-rqgetactor-안에-077부터는-인증-필터-안에)대로 인증하고, 무효한 토큰은 재발급
 5. 인증에 실패하면 **여기서 바로** JSON으로 401 응답
-6. (072~077) 성공하면 그 회원을 Spring Security와 `Rq`에 기록하고 다음으로 넘김
+6. (072부터) 성공하면 그 회원을 Spring Security의 `SecurityContext`에 기록하고 다음으로 넘김(077~079에는 `Rq`에도 기록)
 
 ```java
 @Override
@@ -784,6 +842,8 @@ protected void doFilterInternal(HttpServletRequest request, HttpServletResponse 
     }
 }
 ```
+
+> 위 코드는 081까지의 모습입니다. 082부터는 JSON을 손으로 쓰지 않습니다([아래](#에러-json을-손으로-쓰지-않기-082084)).
 
 > **왜 `try/catch`가 필요한가:** 067 단계에는 이 처리가 없어서, Bearer 형식이 아닌 헤더를 보내면 **500 에러와 서버 내부 정보(스택 트레이스)**가 그대로 응답됐습니다. 필터는 `GlobalExceptionHandler`보다 앞단이라 평소의 예외 처리가 닿지 않기 때문입니다.
 
@@ -843,6 +903,8 @@ public class SecurityUser extends User {
 - 이 세 단계만으로는 **겉으로 바뀌는 동작이 없습니다.** 장부를 보고 문을 막는 규칙은 075부터 생깁니다.
 
 > 직접 확인: 장부는 요청이 끝나면 지워져서 일반 테스트로는 볼 수 없습니다. 그래서 보안 필터 바로 뒤에 "엿보기 필터"를 붙인 테스트(`CustomAuthenticationFilterTest`)로 확인합니다. user1은 권한 없음, admin·system은 `ROLE_ADMIN`, 인증 정보가 없으면 `ROLE_ANONYMOUS`입니다.
+
+> 087부터 권한 목록은 필터가 아니라 **`Member.getAuthorities()`**가 계산합니다. 필터와 `CustomUserDetailsService`가 같은 계산을 쓰므로 결과가 어긋나지 않습니다.
 
 ### 정문 규칙표: SecurityConfig (075~076)
 
@@ -917,6 +979,77 @@ Spring Security는 원래 막을 때 빈 본문이나 HTML을 보냅니다. API 
 > - ①에서 `"/api/*/posts/{id:\\d+}"` 한 줄만 빠져도 **글 하나 보기가 401**로 막힙니다(글 목록은 되는데 글은 못 여는 상태). 규칙표를 고칠 때는 테스트로 꼭 확인해야 하는 이유입니다.
 > - 401 응답기를 기본값으로 되돌리면, 로그인 안 한 요청에 401이 아니라 **403**이 나갑니다.
 
+### 에러 JSON을 손으로 쓰지 않기 (082~084)
+
+글자로 직접 쓴 JSON은 메시지에 따옴표(`"`)가 하나만 들어가도 깨집니다. 그래서 객체를 JSON으로 바꿔 주는 `ObjectMapper`에 맡겼습니다.
+
+| 커밋 | 방식 | 남은 문제 |
+|---|---|---|
+| 082 | 필터와 `SecurityConfig`가 각자 `ObjectMapper`를 주입받아 사용 | 같은 코드가 여러 곳에 |
+| 083 | `Ut.json.toString(객체)`로 모음 | `Ut`가 `ObjectMapper`를 따로 만들어, 스프링 것과 설정이 달라질 수 있음 |
+| 084 | 앱이 켜질 때 `AppConfig`가 **스프링의 `ObjectMapper`**를 `Ut.json`에 넘겨줌 | |
+
+```java
+// AppConfig (084)
+@PostConstruct   // 빈이 다 조립된 직후 한 번 실행
+public void postConstruct() {
+    Ut.json.objectMapper = objectMapper;
+}
+
+// 쓰는 쪽
+response.getWriter().write(Ut.json.toString(rsData));
+```
+
+- `Ut`는 스프링이 관리하지 않는 단순 도구 모음이라 주입을 받을 수 없습니다. 그래서 `AppConfig`가 대신 전달합니다.
+
+### 쓰지 않는 기본 기능 끄기 (086)
+
+```java
+.formLogin(AbstractHttpConfigurer::disable)
+.logout(AbstractHttpConfigurer::disable)
+.httpBasic(AbstractHttpConfigurer::disable)
+.sessionManagement(AbstractHttpConfigurer::disable)
+```
+
+우리는 apiKey와 토큰으로 인증하므로 기본 로그인 화면, 기본 로그아웃, HTTP Basic, 세션 관리가 필요 없습니다.
+
+> 직접 확인: 끄기 전과 후를 비교하니 겉으로 달라진 것은 **`/logout` 하나**였습니다(302 → 404). `/login`은 원래 404였습니다. 또 세션 관리를 꺼도, 로그인 없이 막힌 요청의 응답에는 **`JSESSIONID` 쿠키가 여전히** 나옵니다. 이 쿠키는 우리 인증에 쓰이지 않습니다.
+
+### CORS는 보안 단계에서 (090)
+
+브라우저는 다른 주소의 화면(예: `http://localhost:3000`)이 우리 API를 부르면, 서버가 그 화면을 **허락했는지** 확인합니다. 로그인 헤더가 붙는 요청처럼 단순하지 않은 요청은, 먼저 `OPTIONS`로 "보내도 되나요?"라고 묻습니다(**사전 요청**, preflight).
+
+전에는 이 허락 목록이 `WebMvcConfig`(컨트롤러 쪽)에 있었습니다. 그런데 사전 요청에는 로그인 정보가 없어서, 목록에 닿기도 전에 **보안 규칙표가 401로 막았습니다.** 그래서 목록을 `SecurityConfig`로 옮겼습니다.
+
+```java
+http
+        .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+        // ...
+
+@Bean
+public UrlBasedCorsConfigurationSource corsConfigurationSource() {
+    CorsConfiguration configuration = new CorsConfiguration();
+    configuration.setAllowedOrigins(List.of("https://cdpn.io", "http://localhost:3000"));
+    configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+    configuration.setAllowCredentials(true);
+    configuration.setAllowedHeaders(List.of("*"));
+
+    UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+    source.registerCorsConfiguration("/api/**", configuration);
+    return source;
+}
+```
+
+**확인한 결과** (`Origin: http://localhost:3000`을 붙여 curl로 비교)
+
+| 요청 | 옮기기 전 | 옮긴 후 |
+|---|---|---|
+| 사전 요청 (`OPTIONS`) | `401-1` | **200** + 허락 헤더 |
+| 로그인 안 한 `/me`, 틀린 키 `/me` | 401, 허락 헤더 **없음**(화면이 에러 내용을 못 읽음) | 401, 허락 헤더 있음 |
+| 허락하지 않은 주소의 사전 요청 | `401-1` | 403 `Invalid CORS request` |
+
+> 직접 확인: `.cors(...)` 한 줄만 지우면 테스트가 모두 통과합니다. 허락 목록 빈(`corsConfigurationSource`)이 남아 있으면 CORS가 계속 동작했습니다. 정말 끄려면 `.cors(AbstractHttpConfigurer::disable)`로 바꿔야 하고, 이때는 CORS 테스트 3개가 실패합니다.
+
 ---
 
 ## 15. Postman과 Swagger로 테스트하기
@@ -943,6 +1076,8 @@ Spring Security는 원래 막을 때 빈 본문이나 HTML을 보냅니다. API 
 ### Swagger
 
 - **쿠키로 로그인:** 쿠키 방식이라 Swagger 화면에서 **로그인 API를 실행하기만 하면** 이후 요청에 쿠키가 같이 갑니다. 로그아웃하면 쿠키가 지워집니다.
+  089부터는 주소를 `localhost`로 열어야 쿠키가 저장됩니다(`127.0.0.1`은 안 됨).
+- **API 설명 (085):** 모든 API에 `@Operation(summary = "...")`을 붙여 목록에서 무슨 기능인지 바로 보입니다.
 - **Authorize 버튼 (042):** `@SecurityScheme`과 `@SecurityRequirement(name = "bearerAuth")`를 붙여 오른쪽 위에 **Authorize** 버튼이 생겼습니다. 여기에 `user1`(또는 `user1 {accessToken}`)을 넣으면 `Authorization: Bearer ...`로 요청합니다.
 
 ```java
@@ -1059,7 +1194,25 @@ git checkout main       # 최신으로 돌아오기
 | `076` | 주소별 규칙표 완성(보기·로그인·가입은 누구나, 나머지 API는 로그인 필요) | 규칙 순서, `{id:\\d+}` |
 | `077` | `Rq`에서 인증 코드 삭제, 필터가 `rq.setActor()` | 중복 제거, `@RequestScope` |
 | `078` | Security 등록 내용·재발급 1회·UTF-8·`Bearer` 한 단어·숫자 아닌 번호 테스트 | 요청 중간을 엿보는 테스트 |
-| `079` | README (이 문서) | |
+| `079` | README | |
+
+### 9단계: 한 곳으로 모으고, 더 안전하게
+
+| 태그 | 내용 | 공부 포인트 |
+|---|---|---|
+| `080` | `Rq.getActor()`가 `SecurityContext`에서 회원을 꺼냄 | 같은 정보는 한 곳에만 |
+| `081` | Bearer 형식이 아닌 헤더 테스트 | |
+| `082` | 에러 응답을 `ObjectMapper`로 생성 | 손으로 쓴 JSON의 위험 |
+| `083` | `Ut.json.toString` | 공용 도구 |
+| `084` | `Ut.json`이 스프링의 `ObjectMapper`를 사용 | `@PostConstruct`, static에 빈 전달 |
+| `085` | 회원·관리자 API에 `@Operation` 설명 | Swagger |
+| `086` | 폼 로그인·로그아웃·HTTP Basic·세션 관리 끄기 | Spring Security 기본 기능 |
+| `087` | `CustomUserDetailsService`, `Member.getAuthorities()` | `@WithUserDetails`의 원리 |
+| `088` | 테스트의 로그인 준비를 `@WithUserDetails`로 | 필터 테스트와의 차이 |
+| `089` | 쿠키에 `Secure`, `SameSite`, `Domain`, 유효기간 | CSRF, 쿠키 수명 |
+| `090` | CORS 설정을 `SecurityConfig`로 | 사전 요청(preflight) |
+| `091` | 쿠키·CORS·`Ut.json`·회원 찾기 테스트 | |
+| `092` | README (이 문서) | |
 
 **추천 공부 순서**
 1. `022`~`029`: 인증(401)과 인가(403)가 어떻게 다른지, 반복 코드가 `Rq`와 엔티티로 정리되는 과정
@@ -1068,6 +1221,7 @@ git checkout main       # 최신으로 돌아오기
 4. `056`~`057`: SQL 로그를 켜 둔 채 `Bearer 아무키 {토큰}`과 `Bearer user1`로 각각 글을 써 보고 회원 조회 SQL 개수 비교, 토큰을 망가뜨려 재발급 확인
 5. `063`~`068`: `SecurityConfig`를 지워 보고 무엇이 막히는지 확인, 필터의 `try/catch`를 지우고 Bearer 아닌 헤더를 보내 500이 되는 것 확인
 6. `072`~`077`: `CustomAuthenticationFilterTest`를 돌려 장부에 무엇이 적히는지 보고, `SecurityConfig` 규칙표의 줄을 하나씩 빼 가며 어떤 요청이 401·403으로 바뀌는지 확인
+7. `089`~`090`: 같은 앱을 `localhost`와 `127.0.0.1`로 각각 열어 로그인해 보고, `SecurityConfig`의 `.cors(...)`를 `.cors(AbstractHttpConfigurer::disable)`로 바꿔 CORS 테스트가 실패하는 것 확인
 
 ---
 
@@ -1082,16 +1236,38 @@ git checkout main       # 최신으로 돌아오기
 
 | 테스트 클래스 | 개수 | 검사 내용 |
 |---|---|---|
-| `ApiV1MemberControllerTest` | 30 | 가입, 로그인(쿠키 발급), 내 정보(헤더·쿠키), 로그아웃, **재발급(한 번만)**, **BCrypt**, **필터 통과·차단**, **에러 응답 UTF-8** |
+| `ApiV1MemberControllerTest` | 33 | 가입, 로그인(쿠키 발급, **쿠키 보안 속성**), 내 정보(헤더·쿠키), 로그아웃, **재발급(한 번만)**, **BCrypt**, **필터 통과·차단**, **에러 응답 UTF-8** |
 | `ApiV1AdmMemberControllerTest` | 8 | 관리자 회원 목록·단건, 일반 회원 403, 비로그인 401, 관리자 토큰만으로 인정 |
 | `AuthTokenServiceTest` | 7 | JWT 생성·검증·내용 꺼내기, **다른 비밀키·조작·만료 토큰 거절** |
 | `ApiV1PostControllerTest` | 24 | 글 CRUD, 입력 검증, 인증 실패 3종, 권한 없음, 쿠키로 작성, **토큰 속 정보로 작성자 생성**, **`Bearer` 한 단어**, **숫자 아닌 글 번호** |
 | `ApiV1AdmPostControllerTest` | 3 | 관리자 글 개수, 일반 회원 403, 비로그인 401 |
 | `ApiV1PostCommentControllerTest` | 9 | 댓글 CRUD, 권한 없음, 인증된 작성자 |
 | `CustomAuthenticationFilterTest` | 4 | Spring Security 장부에 적힌 `SecurityUser`(번호·아이디·이름), `ROLE_ADMIN`, 익명 사용자 |
-| **합계** | **85** | |
+| `CustomUserDetailsServiceTest` | 2 | 아이디로 회원·권한 찾기, 없는 아이디 |
+| `SecurityConfigTest` | 4 | CORS 사전 요청 허용·거절, 401 응답의 CORS 헤더, 꺼 둔 `/logout` |
+| `UtJsonTest` | 2 | 스프링의 `ObjectMapper` 사용, 따옴표·줄바꿈이 있는 메시지 |
+| **합계** | **96** | |
 
 - 기본 흐름 테스트는 `t1`, `t2`, … 이고, **실패·경계 상황을 집중적으로 확인하는 추가 테스트는 `t101`부터** 번호를 붙여 구분했습니다.
+
+### 로그인한 상태로 시작하기: @WithUserDetails (087~088)
+
+```java
+@Test
+@WithUserDetails("user1")   // user1으로 로그인한 상태에서 시작
+void t1() throws Exception {
+    mvc.perform(post("/api/v1/posts") /* Authorization 헤더 없음 */ );
+}
+```
+
+`@WithUserDetails`는 `CustomUserDetailsService`로 회원을 찾아 `SecurityContext`에 미리 넣어 줍니다.
+
+| 방식 | 인증 필터의 신분 확인 | 언제 |
+|---|---|---|
+| `@WithUserDetails` | 거치지 않음 | 로그인 **다음의 일**(작성, 수정, 권한)을 확인할 때 |
+| `Authorization` 헤더·쿠키 | 실제처럼 거침 | **로그인 확인 자체**를 시험할 때 |
+
+> 모두 첫 번째 방식으로 바꾸면 필터가 고장 나도 모릅니다. 필터가 회원을 기록하지 않게 고장 내 보니 바꾸기 전에는 41개, 바꾼 후에는 **23개**가 실패했습니다. 헤더를 쓰는 테스트를 남겨 둔 덕분에 여전히 잡아냅니다.
 
 ### 테스트 예시: 위조 토큰이면 apiKey로 인증 (회원 t110)
 
@@ -1144,7 +1320,13 @@ resultActions
 | 규칙표의 "보기는 누구나"를 로그인 필요로 | 글·댓글 조회 (6개) |
 | 재발급 쿠키를 두 번 보냄 | 재발급 쿠키는 한 번만 (`t122`) |
 | 필터 에러 응답의 `charset=UTF-8` 삭제 | `t123` (**처음엔 못 잡았음**: MockMvc가 인코딩 기본값을 UTF-8로 채워 주기 때문. 응답 헤더 글자를 직접 보도록 고침) |
-| `rq.setActor(member)` 삭제 | 22개 |
+| `rq.setActor(member)` 삭제 (077~079) | 22개 |
+| `Ut.json`에 `ObjectMapper`를 안 넘겨줌 | 22개 (원인과 다른 `NullPointerException`으로 보임) |
+| `Ut.json`에 따로 만든 `ObjectMapper`를 넣음 | `UtJsonTest` 1개 |
+| `CustomUserDetailsService`에서 `@Service` 삭제 (087 당시) | `@WithUserDetails`를 쓰는 테스트 |
+| `.cors(AbstractHttpConfigurer::disable)`로 CORS 끄기 | CORS 테스트 3개 |
+| 기본 로그아웃 다시 켜기 | `/logout` 테스트 1개 |
+| 쿠키의 `SameSite` 삭제 / `Domain` 삭제 | 1개 / 2개 |
 
 ---
 
@@ -1166,7 +1348,12 @@ resultActions
 | 토큰 재발급이 두 번 일어남 | 필터와 `Rq.getActor()`가 각각 재발급 → 응답에 `Set-Cookie: accessToken`이 2개 | 077에서 해결(인증은 필터에서만) |
 | 인증 코드가 필터와 `Rq` 두 곳에 똑같이 있음 | 고칠 때 두 곳을 다 고쳐야 함 | 077에서 해결(`Rq`는 필터가 넣어 준 회원을 꺼내기만) |
 | 숫자가 아닌 글 번호(`/api/v1/posts/abc`)가 400이 아니라 401 | 규칙표의 공개 규칙이 숫자만 받아서, 로그인 안 한 사람에게는 "로그인 필요"로 보임. 로그인한 사람은 예전처럼 400인데, 이 400은 `RsData`가 아닌 스프링 기본 에러 응답이고 개발 실행(devtools)에서는 스택 트레이스까지 담김 | 076부터. 큰 문제는 아니지만 응답 의미가 달라짐 |
-| 컨트롤러가 받는 회원 정보가 인증 방법에 따라 다름 | 토큰으로 인증하면 `Rq.getActor()`는 id·username·name만 있는 객체, apiKey로 인증하면 DB에서 읽은 전체 객체 | 그대로. 가입일 등이 필요하면 `/me`처럼 DB에서 다시 읽어야 함 |
+| 컨트롤러가 받는 회원 정보가 인증 방법에 따라 다름 | 토큰으로 인증하면 `Rq.getActor()`는 id·username·name만 있는 객체, apiKey로 인증하면 DB에서 읽은 전체 객체 | 080에서 해결(항상 id·username·name만). 가입일 등이 필요하면 `/me`처럼 DB에서 다시 읽어야 함 |
+| 다른 주소의 화면에서 보낸 사전 요청이 401 | 로그인이 필요한 API를 브라우저에서 부를 수 없음 | 규칙표가 생긴 076부터의 문제(관리자 주소는 075부터). 090에서 해결 |
+| **쿠키 `Domain`이 `localhost`로 고정** | 다른 주소로 배포하면 쿠키가 저장되지 않아 쿠키 로그인이 안 됨 | 089부터. 배포하려면 설정값으로 빼야 함 |
+| `SameSite=Strict`라서 다른 사이트의 화면은 쿠키 로그인을 쓸 수 없음 | CORS로 허락한 `https://cdpn.io`도 쿠키는 안 실릴 것으로 예상(직접 시험하지는 않음). `Authorization` 헤더는 영향 없음 | 089부터 |
+| `Ut.json.toString`이 변환 실패를 조용히 `null`로 바꿈 | 진짜 원인 대신 엉뚱한 `NullPointerException`이 보임 | 그대로 |
+| 세션 관리를 꺼도 막힌 요청에 `JSESSIONID`가 나옴 | 인증에는 안 쓰여 동작에 영향 없음 | 그대로 |
 | 필터가 apiKey·accessToken 값을 DEBUG 로그로 남김 | 비밀 값이 로그 파일에 쌓임 | 그대로 |
 | 재발급 시 `Authorization` 응답 헤더에 `Bearer `가 없음 | 클라이언트가 그대로 다시 쓰려면 앞에 붙여야 함 | 그대로 |
 | 067 단계: Bearer 아닌 헤더 → 500 + 스택 트레이스 | 서버 내부 정보 노출 | 068에서 필터 `try/catch`로 해결 |
@@ -1204,6 +1391,10 @@ rm -f db_dev.mv.db db_dev.trace.db
 ### 로그인했는데 관리자 API가 403이다 / 로그인 안 했는데 403이 아니라 401이다
 
 정상입니다. **401은 "누군지 모름"**(인증 정보가 없거나 틀림), **403은 "누군지는 알지만 권한 없음"**입니다. 관리자 API는 `admin`, `system` 계정만 200입니다.
+
+### 로그인은 200인데 바로 다음 요청이 401이다 (쿠키 방식)
+
+주소창이 `localhost`인지 확인하세요. `089`부터 쿠키가 `Domain=localhost`라서, `127.0.0.1`이나 다른 주소로 열면 브라우저가 쿠키를 저장하지 않습니다.
 
 ### 글 번호에 숫자가 아닌 값을 넣었더니 401이 난다
 
