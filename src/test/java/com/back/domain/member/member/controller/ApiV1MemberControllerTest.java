@@ -757,4 +757,46 @@ public class ApiV1MemberControllerTest {
                 .andExpect(header().string("Content-Type", org.hamcrest.Matchers.containsStringIgnoringCase("charset=UTF-8")))
                 .andExpect(result -> assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains("로그인 후 이용해주세요."));
     }
+
+    @Test
+    @DisplayName("로그인 쿠키에는 Secure, HttpOnly, SameSite=Strict와 유효기간 1년이 붙는다")
+    void t125() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(
+                        post("/api/v1/members/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {
+                                            "username": "user1",
+                                            "password": "1234"
+                                        }
+                                        """)
+                )
+                .andExpect(status().isOk());
+
+        for (String name : new String[]{"apiKey", "accessToken"}) {
+            resultActions
+                    .andExpect(cookie().secure(name, true))
+                    .andExpect(cookie().httpOnly(name, true))
+                    .andExpect(cookie().attribute(name, "SameSite", "Strict"))
+                    .andExpect(cookie().domain(name, "localhost"))
+                    .andExpect(cookie().path(name, "/"))
+                    .andExpect(cookie().maxAge(name, 60 * 60 * 24 * 365));
+        }
+    }
+
+    @Test
+    @DisplayName("로그아웃 쿠키는 로그인 쿠키와 같은 Domain·Path로 만료시켜야 브라우저에서 지워진다")
+    void t126() throws Exception {
+        ResultActions resultActions = mvc
+                .perform(delete("/api/v1/members/logout"))
+                .andExpect(status().isOk());
+
+        for (String name : new String[]{"apiKey", "accessToken"}) {
+            resultActions
+                    .andExpect(cookie().maxAge(name, 0))
+                    .andExpect(cookie().domain(name, "localhost"))
+                    .andExpect(cookie().path(name, "/"));
+        }
+    }
 }
